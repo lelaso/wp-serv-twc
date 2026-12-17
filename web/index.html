@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watchparty</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="login">
+  <h1>Watchparty</h1>
+  <input id="nick" maxlength="24" placeholder="Tu mote" required>
+  <input id="pass" type="password" placeholder="Contraseña" autocomplete="current-password">
+  <button>Entrar</button>
+  <p id="error" role="alert"></p>
+</form>
+<div id="app" hidden>
+  <header>
+    <strong>Watchparty</strong>
+    <div id="users" aria-label="Conectados"></div>
+    <button id="rename">Cambiar mote</button>
+  </header>
+  <main>
+    <section id="stage">
+      <div id="player"></div>
+      <nav>
+        <button id="prev">◀ Anterior</button>
+        <span id="counter"></span>
+        <button id="next">Siguiente ▶</button>
+      </nav>
+      <p id="status" aria-live="polite"></p>
+    </section>
+    <aside>
+      <div id="info"></div>
+      <h2>Cola</h2>
+      <ol id="queue"></ol>
+    </aside>
+  </main>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
