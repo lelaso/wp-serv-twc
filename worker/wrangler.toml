@@ -4,9 +4,9 @@ compatibility_date = "2026-01-01"
 
 [vars]
 # Dirección de tu GitHub Pages, SIN ruta ni barra final
-ALLOWED_ORIGIN = "https://TU-USUARIO.github.io"
+ALLOWED_ORIGIN = "https://lelaso.github.io"
 # ID del canal de Discord
-CHANNEL_ID = "000000000000000000"
+CHANNEL_ID = "1416400058030624768"
 
 [[durable_objects.bindings]]
 name = "ROOM"
