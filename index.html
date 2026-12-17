@@ -4,48 +4,56 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
-<form id="login">
+<form id="login" class="tile">
   <h1>Watchparty</h1>
-  <input id="nick" maxlength="24" placeholder="Tu mote" required>
   <input id="pass" type="password" placeholder="Contraseña" autocomplete="current-password">
-  <button>Entrar</button>
+  <select id="who" hidden aria-label="Quién eres"></select>
+  <button class="btn primary">Continuar</button>
   <p id="error" role="alert"></p>
 </form>
+
 <div id="app" hidden>
-  <header>
-    <button id="menu" aria-expanded="false" aria-controls="drawer">☰ Cola</button>
-    <span id="counter"></span>
-    <span id="status" aria-live="polite"></span>
-    <button id="checkpoint">Guardar checkpoint</button>
-    <button id="rename">Cambiar mote</button>
-  </header>
-  <main>
-    <nav id="drawer">
-      <label>Ir a una fecha <input id="date" type="date"></label>
-      <p id="loading" hidden>Cargando historial…</p>
+  <section id="stage">
+    <div id="player"></div>
+    <button id="unmute" class="btn primary" hidden>Activar sonido</button>
+  </section>
+
+  <aside>
+    <div id="nav" class="tile">
+      <button id="prev" class="btn arrow" aria-label="Anterior">‹</button>
+      <div id="count"><strong id="counter">–</strong><small>actual / desde checkpoint / total</small></div>
+      <button id="next" class="btn arrow" aria-label="Siguiente">›</button>
+    </div>
+
+    <details id="drawer" class="tile" open>
+      <summary>Cola</summary>
+      <label class="date">Ir a una fecha <input id="date" type="date"></label>
+      <button id="back" class="btn" hidden>Volver al checkpoint</button>
+      <p id="loading" class="meta" hidden>Cargando historial…</p>
       <ol id="queue"></ol>
-    </nav>
-    <button id="prev" class="arrow" aria-label="Anterior">‹</button>
-    <section id="stage">
-      <div id="player"></div>
-      <button id="unmute" hidden>🔊 Activar sonido</button>
-    </section>
-    <button id="next" class="arrow" aria-label="Siguiente">›</button>
-    <aside>
-      <div id="people">
-        <h2>Conectados</h2>
-        <ul id="users"></ul>
-        <div class="adds"><button id="add05">+0,5</button><button id="add1">+1</button></div>
+    </details>
+
+    <div id="people" class="tile">
+      <h2>Conectados</h2>
+      <ul id="users"></ul>
+      <button id="adduser" class="btn small" hidden>+ Añadir usuario</button>
+      <button id="claim" class="btn" hidden>Tomar el control</button>
+      <div class="adds"><button id="add05" class="btn">xd</button><button id="add1" class="btn primary">XDDDD</button></div>
+      <div class="self">
+        <span id="status" class="meta" aria-live="polite"></span>
+        <button id="rename" class="btn small">Cambiar mote</button>
       </div>
-    </aside>
-  </main>
+    </div>
+  </aside>
 </div>
-<div id="laugh" role="alert" hidden></div>
+
+<div id="laugh" role="status" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

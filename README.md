@@ -39,3 +39,12 @@ Sube el repositorio a GitHub y activa Pages desde `main` / root.
 - El texto, las imágenes y los vídeos de X se obtienen mediante FxTwitter, un servicio gratuito de terceros; si falla se usa la inserción oficial.
 - Si el navegador bloquea el sonido, aparece el botón "Activar sonido".
 - El checkpoint es uno para toda la sala y se aplica cuando entra alguien con la sala vacía.
+
+## Versión 3
+- Bot: activa **Server Members Intent** (Developer Portal → Bot).
+- Comentarios de YouTube (opcional): crea una clave de "YouTube Data API v3" en Google Cloud y guárdala con `npx wrangler secret put YT_API_KEY`.
+- GIF de las risas: añade `xd.gif` (+0,5) y `xdddd.gif` (+1) junto a `index.html`.
+- Cada usuario de Discord admite una sola sesión. El administrador puede añadir a mano a quien no aparezca.
+- El primero que entra es el administrador. Si no está conectado, otro puede tomar el control.
+- Cada persona elige su usuario tras la contraseña; la web no comprueba que sea realmente esa persona.
+- Sonidos de risa: opcionalmente añade `xd.mp3` y `xdddd.mp3` junto a `index.html`; si no, suena un efecto generado.
