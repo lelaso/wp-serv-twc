@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <form id="login">
@@ -16,28 +16,36 @@
 </form>
 <div id="app" hidden>
   <header>
-    <strong>Watchparty</strong>
-    <div id="users" aria-label="Conectados"></div>
+    <button id="menu" aria-expanded="false" aria-controls="drawer">☰ Cola</button>
+    <span id="counter"></span>
+    <span id="status" aria-live="polite"></span>
+    <button id="checkpoint">Guardar checkpoint</button>
     <button id="rename">Cambiar mote</button>
   </header>
   <main>
+    <nav id="drawer">
+      <label>Ir a una fecha <input id="date" type="date"></label>
+      <p id="loading" hidden>Cargando historial…</p>
+      <ol id="queue"></ol>
+    </nav>
+    <button id="prev" class="arrow" aria-label="Anterior">‹</button>
     <section id="stage">
       <div id="player"></div>
-      <nav>
-        <button id="prev">◀ Anterior</button>
-        <span id="counter"></span>
-        <button id="next">Siguiente ▶</button>
-      </nav>
-      <p id="status" aria-live="polite"></p>
+      <button id="unmute" hidden>🔊 Activar sonido</button>
     </section>
+    <button id="next" class="arrow" aria-label="Siguiente">›</button>
     <aside>
-      <div id="info"></div>
-      <h2>Cola</h2>
-      <ol id="queue"></ol>
+      <div id="people">
+        <h2>Conectados</h2>
+        <ul id="users"></ul>
+        <div class="adds"><button id="add05">+0,5</button><button id="add1">+1</button></div>
+      </div>
     </aside>
   </main>
 </div>
+<div id="laugh" role="alert" hidden></div>
+<div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
