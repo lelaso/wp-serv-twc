@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <!-- Los textos viven en locale.js: data-t (contenido), data-t-ph (placeholder), data-t-aria, data-t-title -->
@@ -25,15 +25,10 @@
       <button id="unmute" class="btn primary" hidden data-t="player.unmute"></button>
     </section>
     <div id="bar" class="tile">
-      <span></span>
       <div id="nav">
         <button id="prev" class="btn arrow" data-t-aria="nav.prev" data-t-title="nav.prev">‹</button>
         <strong id="counter">–</strong>
         <button id="next" class="btn arrow" data-t-aria="nav.next" data-t-title="nav.next">›</button>
-      </div>
-      <div class="adds">
-        <button id="add05" class="btn" data-t="laugh.small.button"></button>
-        <button id="add1" class="btn primary" data-t="laugh.big.button"></button>
       </div>
     </div>
   </div>
@@ -52,12 +47,12 @@
       <h2 data-t="people.title"></h2>
       <ul id="users"></ul>
       <div class="row">
-        <button id="adduser" class="btn small" hidden data-t="people.addUser"></button>
         <button id="claim" class="btn small" hidden data-t="people.claim"></button>
       </div>
-      <div class="self">
-        <span id="status" class="meta" aria-live="polite"></span>
-        <button id="rename" class="btn small" data-t="people.rename"></button>
+      <span id="status" class="meta" aria-live="polite"></span>
+      <div class="adds">
+        <button id="add05" class="btn big" data-t="laugh.small.button"></button>
+        <button id="add1" class="btn primary big" data-t="laugh.big.button"></button>
       </div>
     </div>
   </aside>
@@ -66,7 +61,7 @@
 <div id="laugh" role="status" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="locale.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="locale.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

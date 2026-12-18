@@ -13,10 +13,11 @@ const el = (tag, props = {}, ...kids) => {
 
 // textos estáticos de index.html
 document.title = T.title;
-for (const n of document.querySelectorAll('[data-t]')) n.textContent = tr(n.dataset.t);
-for (const n of document.querySelectorAll('[data-t-ph]')) n.placeholder = tr(n.dataset.tPh);
-for (const n of document.querySelectorAll('[data-t-aria]')) n.setAttribute('aria-label', tr(n.dataset.tAria));
-for (const n of document.querySelectorAll('[data-t-title]')) n.title = tr(n.dataset.tTitle);
+const bindings = { t: (n, v) => { n.textContent = v; }, tPh: (n, v) => { n.placeholder = v; },
+  tAria: (n, v) => n.setAttribute('aria-label', v), tTitle: (n, v) => { n.title = v; } };
+for (const [key, set] of Object.entries(bindings)) {
+  for (const n of document.querySelectorAll(`[data-${key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}]`)) set(n, tr(n.dataset[key]));
+}
 
 let token = store.get('token'), uid = store.get('uid'), nick = store.get('nick'), userToken = '';
 // identifica esta pestaña para que pueda reconectar sin chocar consigo misma
@@ -28,6 +29,8 @@ let room = { users: [], admin: null, checkpoint: null }, lastState;
 let playing = true, time = 0, pending = null;
 let browseFrom = null; // índice elegido por fecha, anterior al checkpoint
 let quietUntil = 0;
+const quiet = () => { quietUntil = Date.now() + 1500; };
+const isQuiet = () => Date.now() < quietUntil;
 
 const api = (path, opts = {}) => fetch(window.API_URL + path, {
   ...opts, headers: { Authorization: 'Bearer ' + (userToken || token), 'Content-Type': 'application/json' },
@@ -142,7 +145,6 @@ function connect() {
       lastState = m.state;
       if (items.length) m.state ? applyState(m.state) : startDefault();
     }
-    if (m.type === 'userAdded') toast(m.ok ? T.people.userAdded : T.people.userNotAdded);
     if (m.type === 'laugh') laugh(m);
     if (m.type === 'refresh') loadItems();
     if (m.type === 'removed') toast(m.deleted ? T.queue.removedFromDiscord : T.queue.removedFromQueue);
@@ -163,26 +165,20 @@ function startDefault() {
 }
 const sendState = () => { if (current && isAdmin()) send({ type: 'state', itemId: current.id, playing, time }); };
 
-$('rename').onclick = () => {
+// el mote se cambia pulsando sobre el propio nombre en la lista de conectados
+function rename() {
   const me = room.users.find(u => u.id === uid);
   const n = prompt(T.people.renamePrompt, me?.name || '');
   if (n === null) return;
   nick = n.trim();
   store.set('nick', nick);
   send({ type: 'nick', name: nick });
-};
-$('adduser').onclick = () => {
-  const discordId = prompt(T.people.addUserId, '');
-  if (discordId === null) return;
-  const name = prompt(T.people.addUserName, '');
-  if (name !== null) send({ type: 'addUser', discordId, name });
-};
+}
 $('claim').onclick = () => send({ type: 'claim' });
 $('add1').onclick = () => send({ type: 'add', amount: 1 });
 $('add05').onclick = () => send({ type: 'add', amount: 0.5 });
 
 function drawUsers() {
-  $('adduser').hidden = !isAdmin();
   $('claim').hidden = isAdmin() || room.users.some(u => u.id === room.admin && u.online);
   if (document.activeElement?.classList.contains('score')) return;
   $('users').replaceChildren(...room.users.map(u => {
@@ -190,7 +186,13 @@ function drawUsers() {
     const score = el('input', { className: 'score', type: 'number', step: '0.5', value: u.score, readOnly: !mine, ariaLabel: T.people.score(u.name) });
     if (mine) score.onchange = () => { send({ type: 'score', value: Number(score.value) }); score.blur(); };
     return el('li', { className: `${mine ? 'me' : ''} ${u.online ? '' : 'off'}` },
-      el('span', { className: 'name', textContent: u.name }),
+      mine
+        ? el('span', {
+          className: 'name editable', textContent: u.name, title: T.people.renameTitle,
+          role: 'button', tabIndex: 0, onclick: rename,
+          onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rename(); } },
+        })
+        : el('span', { className: 'name', textContent: u.name }),
       u.id === room.admin && el('span', { className: 'role', textContent: T.people.admin }),
       isAdmin() && !mine && u.online && el('button', {
         className: 'btn small', textContent: T.people.give, title: T.people.giveTitle(u.name),
@@ -205,43 +207,65 @@ const KINDS = { 1: 'big', 0.5: 'small' };
 let burst = new Map(), laughTimer; // tipo -> (usuario -> {name, count})
 const lastSound = {};
 
+// mientras suena un efecto, el resto de la web baja su volumen (el vídeo sigue reproduciéndose)
+const clips = new Set();
+const DUCKED = 0.15;
+const duck = () => player?.duck?.(clips.size > 0);
 function playLaugh(type) {
   if (Date.now() - (lastSound[type] || 0) < 400) return; // pulsaciones casi simultáneas: un solo sonido
   lastSound[type] = Date.now();
   const clip = new Audio(T.assets[KINDS[type]].sound);
   clip.volume = 0.6;
-  clip.play().catch(() => {});
+  const done = () => { if (clips.delete(clip)) duck(); };
+  clip.onended = clip.onerror = done;
+  clips.add(clip);
+  duck();
+  clip.play().catch(done);
 }
 function laugh(m) {
-  const who = burst.get(m.amount) || new Map();
-  const entry = who.get(m.id) || { name: m.name, count: 0 };
+  const who = burst.get(m.amount) || burst.set(m.amount, new Map()).get(m.amount);
+  const entry = who.get(m.id) || who.set(m.id, { name: m.name, count: 0 }).get(m.id);
   entry.count++;
-  who.set(m.id, entry);
-  burst.set(m.amount, who);
   playLaugh(m.amount);
-  drawLaughs(m.amount);
+  drawLaughs(m.amount, entry);
 }
-function drawLaughs(changed) {
+
+// nombres con color propio, separados por comas y una "y" final
+const nameNodes = names => names.flatMap((n, i) => [
+  i && (i === names.length - 1 ? T.laugh.and : T.laugh.sep),
+  el('span', { className: 'who', textContent: n }),
+].filter(Boolean));
+
+function laughRow(type) {
+  const row = el('div', { className: 'laughrow' }, el('div', { className: 'faces' }), el('p'));
+  row.dataset.type = type;
+  type === 1 ? $('laugh').prepend(row) : $('laugh').append(row); // XDDDD siempre arriba
+  return row;
+}
+
+// por cada tipo: un gif por persona (se van sumando en fila) y debajo "Nombre se ha reído xd ×N"
+function drawLaughs(type, changed) {
   clearTimeout(laughTimer);
-  const online = room.users.filter(u => u.online);
-  for (const type of [1, 0.5]) {
-    const who = burst.get(type);
-    if (!who) continue;
-    const kind = KINDS[type];
-    let row = $('laugh').querySelector(`[data-type="${type}"]`);
-    if (!row) {
-      const img = el('img', { alt: '', src: T.assets[kind].image });
-      img.onerror = () => img.remove();
-      row = el('div', { className: 'laughrow' }, img, el('p'));
-      row.dataset.type = type;
-      // "mucho" siempre arriba
-      type === 1 ? $('laugh').prepend(row) : $('laugh').append(row);
+  const both = burst.has(1) && burst.has(0.5);
+  $('laugh').classList.toggle('both', both);
+  for (const [t, who] of burst) {
+    const kind = KINDS[t];
+    const row = $('laugh').querySelector(`[data-type="${t}"]`) || laughRow(t);
+    const entries = [...who.values()];
+    const faces = row.firstChild;
+    faces.style.setProperty('--n', Math.min(entries.length, 4));
+    for (const e of entries) if (!e.face) {
+      e.face = el('img', { className: 'face', alt: '', src: T.assets[kind].image });
+      e.face.onerror = () => e.face.remove();
+      faces.append(e.face);
     }
-    const everyone = online.length > 1 && online.every(u => who.has(u.id));
-    const names = [...who.values()].map(e => e.count > 1 ? `${e.name} ${T.laugh.times(e.count)}` : e.name);
-    const verb = T.laugh[kind].verb;
-    row.querySelector('p').textContent = everyone ? T.laugh.everyone(names, verb) : T.laugh.some(names, verb);
-    if (type === changed) { row.classList.remove('bump'); void row.offsetWidth; row.classList.add('bump'); }
+    if (changed.face && t === type) { changed.face.classList.remove('bump'); void changed.face.offsetWidth; changed.face.classList.add('bump'); }
+    const total = entries.reduce((sum, e) => sum + e.count, 0);
+    row.lastChild.replaceChildren(
+      ...(t === 0.5 && both ? [T.laugh.continued] : []),
+      ...nameNodes(entries.map(e => e.name)),
+      T.laugh.did(entries.length > 1, T.laugh[kind].verb),
+      ...(total > 1 ? [' ', el('span', { className: 'times', textContent: T.laugh.times(total) })] : []));
   }
   $('laugh').classList.remove('out');
   $('laugh').hidden = false;
@@ -276,7 +300,7 @@ function applyState(s) {
   pending = null;
   playing = s.playing;
   time = s.time + (s.playing ? (s.age || 0) / 1000 : 0);
-  quietUntil = Date.now() + 1500;
+  quiet();
   if (current?.id !== s.itemId) show(s.itemId);
   else player?.apply(playing, time);
 }
@@ -285,17 +309,17 @@ function localChange(isPlaying, t) {
   if (!isAdmin()) return;
   const jumped = Math.abs(t - time) > 2.5;
   time = t;
-  if (Date.now() < quietUntil || (isPlaying === playing && !jumped)) return;
+  if (isQuiet() || (isPlaying === playing && !jumped)) return;
   playing = isPlaying;
   sendState();
 }
 function tick(t) {
-  if (!isAdmin() || Date.now() < quietUntil) return;
+  if (!isAdmin() || isQuiet()) return;
   if (Math.abs(t - time) > 2.5) localChange(playing, t);
   else time = t;
 }
 // al terminar un vídeo cada navegador lo reinicia por su cuenta (sin enviar nada)
-function restarted() { quietUntil = Date.now() + 1500; time = 0; playing = true; }
+function restarted() { quiet(); time = 0; playing = true; }
 
 // ---------- cola ----------
 const metas = new Map(), comments = new Map();
@@ -352,26 +376,30 @@ function details(group, meta, admin) {
   const caption = meta.caption || current.caption;
   const here = room.checkpoint?.itemId === current.id;
   const c = comments.get(current.id);
+  const youtube = current.platform === 'youtube';
   return el('div', { className: 'body' },
-    current.message && el('p', { textContent: current.message }),
-    group.length > 1 && el('div', { className: 'row' }, ...group.map((i, k) => el('button', {
+    current.message && el('p', { className: 'message', textContent: current.message }),
+    group.length > 1 && el('div', { className: 'tabs' }, ...group.map((i, k) => el('button', {
       className: `btn small ${i.id === current.id ? 'sel' : ''}`, disabled: !admin,
       textContent: `${k + 1}. ${T.platforms[i.platform]}`, onclick: () => choose(i.id),
     }))),
-    caption && el('div', {}, el('small', { textContent: meta.creator || T.queue.description }), el('p', { className: 'caption', textContent: caption })),
-    el('div', { className: 'row' },
-      el('button', { className: 'btn small', textContent: T.queue.comments, onclick: () => loadComments(current) }),
-      el('a', { href: current.url, target: '_blank', rel: 'noopener noreferrer', textContent: T.queue.openOriginal })),
-    c && el('div', { className: 'comments' },
-      ...c.list.map(x => el('div', {}, el('small', { textContent: T.queue.commentMeta(x) }), el('p', { textContent: x.text }))),
-      c.next && el('button', { className: 'btn small', textContent: T.queue.moreComments, onclick: () => loadComments(current) })),
-    admin && el('div', { className: 'row' },
-      // si ya es el checkpoint, la propia tarjeta lo indica y el botón sobra
-      !here && el('button', {
-        className: 'btn small', textContent: T.queue.setCheckpoint,
+    caption && el('div', { className: 'about' },
+      el('small', { textContent: meta.creator || T.queue.description }),
+      el('p', { className: 'caption', textContent: caption, onclick: e => e.currentTarget.classList.toggle('open') })),
+    // un solo botón para comentarios / original; el resto son acciones de administrador
+    el('div', { className: 'actions' },
+      el('button', {
+        className: 'btn primary grow', textContent: youtube ? T.queue.comments : T.queue.original,
+        onclick: () => loadComments(current),
+      }),
+      admin && !here && el('button', {
+        className: 'btn', textContent: T.queue.setCheckpoint, title: T.queue.setCheckpointTitle,
         onclick: () => { browseFrom = null; send({ type: 'checkpoint', itemId: current.id, sentAt: current.sentAt, playing, time }); },
       }),
-      el('button', { className: 'btn small danger', textContent: T.queue.remove, onclick: () => remove(current) })));
+      admin && el('button', { className: 'btn danger', textContent: T.queue.remove, title: T.queue.removeTitle, onclick: () => remove(current) })),
+    c && el('div', { className: 'comments' },
+      ...c.list.map(x => el('div', {}, el('small', { textContent: T.queue.commentMeta(x) }), el('p', { textContent: x.text }))),
+      c.next && el('button', { className: 'btn small', textContent: T.queue.moreComments, onclick: () => loadComments(current) })));
 }
 
 // cada usuario lee los comentarios por su cuenta
@@ -396,7 +424,7 @@ function remove(item) {
 
 function choose(id) {
   if (!isAdmin()) return;
-  playing = true; time = 0; quietUntil = Date.now() + 1500; pending = null;
+  playing = true; time = 0; quiet(); pending = null;
   show(id);
   sendState();
 }
@@ -451,6 +479,13 @@ function offerSound(enable) {
   $('unmute').hidden = false;
   $('unmute').onclick = () => { enable(); $('unmute').hidden = true; };
 }
+// a los 2 s sin arrancar: reproduce en silencio y ofrece activar el sonido
+const muteFallback = (started, silence, restore) => setTimeout(() => {
+  if (!playing || started()) return;
+  quiet();
+  silence();
+  offerSound(restore);
+}, 2000);
 
 let ytReady;
 function youtubeApi() {
@@ -482,15 +517,10 @@ const players = {
       events: {
         onReady: () => {
           ready = true;
-          yt.unMute(); yt.setVolume(100);
+          yt.unMute(); yt.setVolume(clips.size ? DUCKED * 100 : 100);
           player.apply(playing, time);
           poll = setInterval(() => tick(yt.getCurrentTime()), 1000);
-          fallback = setTimeout(() => {
-            if (!playing || started) return;
-            quietUntil = Date.now() + 1500;
-            yt.mute(); yt.playVideo();
-            offerSound(() => yt.unMute());
-          }, 2000);
+          fallback = muteFallback(() => started, () => { yt.mute(); yt.playVideo(); }, () => yt.unMute());
         },
         // vídeo con restricción de edad o sin permiso de inserción
         onError: () => { box.replaceChildren(blocked(item, T.player.youtubeBlocked)); },
@@ -504,13 +534,14 @@ const players = {
     player = {
       apply(p, t) {
         if (!ready) return;
-        quietUntil = Date.now() + 1500;
+        quiet();
         const state = yt.getPlayerState();
         if (!p && (state === -1 || state === 5)) { yt.cueVideoById(id, t); return; }
         if (Math.abs(yt.getCurrentTime() - t) > 1.5) yt.seekTo(t, true);
         if (p) yt.playVideo();
         else if (state === 1) yt.pauseVideo();
       },
+      duck(on) { if (ready) yt.setVolume(on ? DUCKED * 100 : 100); },
       destroy() { clearInterval(poll); clearTimeout(fallback); yt.destroy(); },
     };
   },
@@ -518,7 +549,7 @@ const players = {
   tiktok(box, id) {
     const f = frame(`https://www.tiktok.com/player/v1/${id}?autoplay=1&loop=1&description=0&rel=0`);
     box.append(f);
-    let ready = false, started = false, last = 0, fallback;
+    let ready = false, started = false, last = 0, fallback, silenced = false;
     const post = (type, value) => f.contentWindow?.postMessage({ type, value, 'x-tiktok-player': true }, 'https://www.tiktok.com');
     const onMsg = e => {
       if (e.source !== f.contentWindow || !e.data?.['x-tiktok-player']) return;
@@ -527,12 +558,9 @@ const players = {
         ready = true;
         post('unMute');
         player.apply(playing, time);
-        fallback = setTimeout(() => {
-          if (!playing || started) return;
-          quietUntil = Date.now() + 1500;
-          post('mute'); post('play');
-          offerSound(() => post('unMute'));
-        }, 2000);
+        fallback = muteFallback(() => started,
+          () => { silenced = true; post('mute'); post('play'); },
+          () => { silenced = false; post('unMute'); });
       }
       if (type === 'onCurrentTime') { last = value.currentTime; tick(last); }
       if (type === 'onStateChange') {
@@ -545,10 +573,11 @@ const players = {
     player = {
       apply(p, t) {
         if (!ready) return;
-        quietUntil = Date.now() + 1500;
+        quiet();
         if (Math.abs(last - t) > 1.5) post('seekTo', t);
         post(p ? 'play' : 'pause');
       },
+      duck(on) { if (ready && !silenced) post(on ? 'mute' : 'unMute'); },
       destroy() { clearTimeout(fallback); removeEventListener('message', onMsg); },
     };
   },
@@ -610,10 +639,11 @@ function ownTweet(box, meta, item) {
   });
   player = {
     apply(p, t) {
-      quietUntil = Date.now() + 1500;
+      quiet();
       if (Math.abs(v.currentTime - t) > 1.5) v.currentTime = t;
       if (p) start(); else v.pause();
     },
+    duck(on) { v.volume = on ? DUCKED : 1; },
     destroy() { for (const x of videos) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } },
   };
   v.onplay = () => localChange(true, v.currentTime);
