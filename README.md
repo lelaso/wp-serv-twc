@@ -16,11 +16,8 @@ El bot aparecerá desconectado: es normal, solo se usa para leer.
 Edita `worker/wrangler.toml` (`ALLOWED_ORIGIN` y `CHANNEL_ID`). Después:
 
     cd worker
-    npx wrangler login
+    unset CLOUDFLARE_API_TOKEN
     npx wrangler deploy
-    npx wrangler secret put DISCORD_TOKEN
-    npx wrangler secret put ROOM_PASSWORD    # la contraseña de la sala (larga)
-    npx wrangler secret put SESSION_SECRET   # cualquier texto largo y aleatorio
 
 Apunta la URL `https://watchparty.….workers.dev` que muestra el despliegue.
 
