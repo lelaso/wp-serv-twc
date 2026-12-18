@@ -88,8 +88,10 @@ small,.meta{font-size:var(--fs-s);color:var(--muted)}
 #player{height:100%;display:flex;justify-content:center;align-items:stretch;overflow:auto}
 #player iframe{border:0}
 #player :is(.youtube,.tiktok){width:100%;height:100%}
-#player .instagram{width:min(100%,540px);height:100%;background:var(--text)}
+#player .instagram{background:var(--text)}
 #player .twitter{width:100%;max-width:900px;height:100%;overflow:auto}
+/* contenido escalado por JS (fitToStage): tamaño explícito y centrado seguro */
+#player .fit{flex:none;margin:auto;width:auto;max-width:none;height:auto;overflow:hidden}
 #unmute{position:absolute;top:12px;left:50%;translate:-50%}
 
 .thread{width:min(100%,600px);min-height:100%;margin:0 auto;display:flex;flex-direction:column;justify-content:center;gap:var(--gap);padding:16px}

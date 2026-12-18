@@ -24,6 +24,10 @@ const sid = (() => {
 let items = [], current = null, ws = null, player = null, renderId = 0, timer = null;
 let room = { users: [], admin: null, checkpoint: null }, lastState;
 let playing = true, time = 0, pending = null;
+let syncAt = 0, teardown = null, beat = null;
+// 'time' es la posición en el instante syncAt; expected() la lleva al momento actual
+const setTime = t => { time = t; syncAt = performance.now(); };
+const expected = () => time + (playing ? (performance.now() - syncAt) / 1000 : 0);
 let browseFrom = null;
 let quietUntil = 0;
 const quiet = () => { quietUntil = Date.now() + 1500; };
@@ -106,6 +110,13 @@ function enter() {
   $('app').hidden = false;
   loadItems().then(() => { if (lastState !== undefined) lastState ? applyState(lastState) : startDefault(); });
   timer ||= setInterval(loadItems, 30_000);
+  // El administrador emite su posición real cada 3 s; los demás se corrigen si se desvían
+  beat ||= setInterval(() => {
+    if (!current || !isAdmin() || !playing || isQuiet()) return;
+    const t = player?.now?.();
+    if (t != null) setTime(t);
+    send({ type: 'state', itemId: current.id, playing, time, beat: true });
+  }, 3000);
 }
 function logout() {
   store.set('token', '');
@@ -197,7 +208,7 @@ const KINDS = { 1: 'big', 0.5: 'small' };
 let burst = new Map(), laughTimer;
 const lastSound = {};
 
-const DUCKED = 0.25;
+const DUCKED = 0.5;
 const clips = new Set();
 let level = 1, fade;
 function fadeTo(target) {
@@ -294,15 +305,15 @@ function applyState(s) {
   }
   pending = null;
   playing = s.playing;
-  time = s.time + (s.playing ? (s.age || 0) / 1000 : 0);
+  setTime(s.time + (s.playing ? (s.age || 0) / 1000 : 0));
   quiet();
   if (current?.id !== s.itemId) show(s.itemId);
-  else player?.apply(playing, time);
+  else player?.apply?.(playing, time);
 }
 function localChange(isPlaying, t) {
   if (!isAdmin()) return;
   const jumped = Math.abs(t - time) > 2.5;
-  time = t;
+  setTime(t);
   if (isQuiet() || (isPlaying === playing && !jumped)) return;
   playing = isPlaying;
   sendState();
@@ -310,9 +321,9 @@ function localChange(isPlaying, t) {
 function tick(t) {
   if (!isAdmin() || isQuiet()) return;
   if (Math.abs(t - time) > 2.5) localChange(playing, t);
-  else time = t;
+  else setTime(t);
 }
-function restarted() { quiet(); time = 0; playing = true; }
+function restarted() { quiet(); setTime(0); playing = true; }
 
 const metas = new Map(), comments = new Map();
 let drawn = '';
@@ -416,7 +427,7 @@ function remove(item) {
 
 function choose(id) {
   if (!isAdmin()) return;
-  playing = true; time = 0; quiet(); pending = null;
+  playing = true; setTime(0); quiet(); pending = null;
   show(id);
   sendState();
 }
@@ -444,6 +455,7 @@ async function show(id) {
   current = item;
   player?.destroy?.();
   player = null;
+  teardown?.(); teardown = null;
   $('unmute').hidden = true;
   drawQueue();
   const box = el('div', { className: item.platform });
@@ -465,16 +477,36 @@ const frame = src => el('iframe', {
   src, width: '100%', height: '100%', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true,
 });
 
+// Escala un contenido de ancho fijo (Instagram, widget de X) para que llene el escenario
+function fitToStage(box, inner, natW, natH, { min = 0.5, max = 2.5, fixed = false } = {}) {
+  const stage = $('stage');
+  inner.style.width = natW + 'px';
+  inner.style.transformOrigin = '0 0';
+  const refit = () => {
+    const ih = natH();
+    if (fixed) inner.style.height = ih + 'px';
+    const s = Math.max(min, Math.min(stage.clientWidth / natW, stage.clientHeight / ih, max));
+    inner.style.transform = `scale(${s})`;
+    box.style.width = natW * s + 'px';
+    box.style.height = ih * s + 'px';
+  };
+  const ro = new ResizeObserver(refit);
+  ro.observe(stage);
+  ro.observe(inner);
+  refit();
+  return { refit, stop: () => ro.disconnect() };
+}
+
 function offerSound(enable) {
   $('unmute').hidden = false;
   $('unmute').onclick = () => { enable(); $('unmute').hidden = true; };
 }
-const muteFallback = (started, silence, restore) => setTimeout(() => {
+const muteFallback = (started, silence, restore, delay = 2000) => setTimeout(() => {
   if (!playing || started()) return;
   quiet();
   silence();
   offerSound(restore);
-}, 2000);
+}, delay);
 
 let ytReady;
 function youtubeApi() {
@@ -500,14 +532,14 @@ const players = {
     box.append(target);
     await youtubeApi();
     if (mine !== renderId) return;
-    let ready = false, started = false, poll, fallback;
+    let ready = false, started = false, poll, fallback, base;
     const yt = new YT.Player(target, {
       videoId: id, width: '100%', height: '100%', playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
       events: {
         onReady: () => {
           ready = true;
-          yt.unMute(); yt.setVolume(level * 100);
-          player.apply(playing, time);
+          yt.unMute(); player.volume(level);
+          player.apply(playing, expected());
           poll = setInterval(() => tick(yt.getCurrentTime()), 1000);
           fallback = muteFallback(() => started, () => { yt.mute(); yt.playVideo(); }, () => yt.unMute());
         },
@@ -529,7 +561,13 @@ const players = {
         if (p) yt.playVideo();
         else if (state === 1) yt.pauseVideo();
       },
-      volume(l) { if (ready) yt.setVolume(Math.round(l * 100)); },
+      now: () => ready ? yt.getCurrentTime() : null,
+      // se escala sobre el volumen que tenga el usuario, sin pisarlo
+      volume(l) {
+        if (!ready) return;
+        if (l < 1) { base ??= yt.getVolume(); yt.setVolume(Math.round(base * l)); }
+        else if (base != null) { yt.setVolume(base); base = null; }
+      },
       destroy() { clearInterval(poll); clearTimeout(fallback); yt.destroy(); },
     };
   },
@@ -537,7 +575,7 @@ const players = {
   tiktok(box, id) {
     const f = frame(`https://www.tiktok.com/player/v1/${id}?autoplay=1&loop=1&description=0&rel=0`);
     box.append(f);
-    let ready = false, started = false, last = 0, fallback;
+    let ready = false, started = false, last = 0, fallback, wantSound = true, retries = 0;
     const post = (type, value) => f.contentWindow?.postMessage({ type, value, 'x-tiktok-player': true }, 'https://www.tiktok.com');
     const onMsg = e => {
       if (e.source !== f.contentWindow || !e.data?.['x-tiktok-player']) return;
@@ -545,15 +583,18 @@ const players = {
       if (type === 'onPlayerReady') {
         ready = true;
         post('unMute');
-        player.apply(playing, time);
+        player.apply(playing, expected());
+        // TikTok carga tarde: damos más margen antes de forzar el silencio
         fallback = muteFallback(() => started,
-          () => { post('mute'); post('play'); },
-          () => post('unMute'));
+          () => { wantSound = false; post('mute'); post('play'); },
+          () => { wantSound = true; post('unMute'); }, 5000);
       }
+      // El reproductor ignora órdenes hasta que empieza y suele arrancar en silencio: se reactiva el sonido
+      if (type === 'onMute' && value && wantSound && retries++ < 5) post('unMute');
       if (type === 'onCurrentTime') { last = value.currentTime; tick(last); }
       if (type === 'onStateChange') {
         if (value === 0) { restarted(); post('seekTo', 0); post('play'); return; }
-        if (value === 1) started = true;
+        if (value === 1) { started = true; if (wantSound) post('unMute'); }
         if (value === 1 || (value === 2 && started)) localChange(value === 1, last);
       }
     };
@@ -565,12 +606,28 @@ const players = {
         if (Math.abs(last - t) > 1.5) post('seekTo', t);
         post(p ? 'play' : 'pause');
       },
+      now: () => ready ? last : null,
       destroy() { clearTimeout(fallback); removeEventListener('message', onMsg); },
     };
   },
 
   instagram(box, id, item) {
-    box.append(frame(`https://www.instagram.com/${item.kind}/${id}/embed/captioned/`));
+    box.classList.add('fit');
+    const f = frame(`https://www.instagram.com/${item.kind}/${id}/embed/captioned/`);
+    const inner = el('div', {}, f);
+    box.append(inner);
+    let h = 900;
+    const fit = fitToStage(box, inner, 540, () => h, { min: 0.4, fixed: true });
+    // Instagram avisa de la altura real de su inserción
+    const onMsg = e => {
+      if (e.source !== f.contentWindow) return;
+      try {
+        const d = JSON.parse(e.data), n = Number(d?.details?.height);
+        if (d?.type === 'MEASURE' && n > 100) { h = n; fit.refit(); }
+      } catch {}
+    };
+    addEventListener('message', onMsg);
+    teardown = () => { fit.stop(); removeEventListener('message', onMsg); };
   },
 
   twitter(box, id, item, mine, meta) {
@@ -583,7 +640,12 @@ async function officialTweet(box, id, mine) {
   try {
     await twitterApi();
     if (mine !== renderId) return;
-    const node = await window.twttr.widgets.createTweet(id, box, { theme: 'dark', conversation: 'none', dnt: true, lang: 'es' });
+    box.className = 'twitter fit';
+    const inner = el('div');
+    box.append(inner);
+    const fit = fitToStage(box, inner, 550, () => inner.offsetHeight || 400, { min: 0.75 });
+    teardown = fit.stop;
+    const node = await window.twttr.widgets.createTweet(id, inner, { theme: 'dark', conversation: 'none', dnt: true, lang: 'es', width: 550 });
     if (!node) box.append(T.player.tweetNoEmbed);
   } catch {
     box.append(T.player.tweetNoLoad);
@@ -659,6 +721,7 @@ function ownTweet(box, meta, item, fallback) {
 
   const v = (videos.find(x => x.main) || videos[0])?.video;
   if (!v) return;
+  let base;
   const start = () => v.play().catch(err => {
     if (err.name !== 'NotAllowedError') return;
     v.muted = true;
@@ -671,7 +734,14 @@ function ownTweet(box, meta, item, fallback) {
       if (Math.abs(v.currentTime - t) > 1.5) v.currentTime = t;
       if (p) start(); else v.pause();
     },
-    volume(l) { for (const x of videos) x.video.volume = l; },
+    now: () => v.currentTime,
+    volume(l) {
+      for (const x of videos) {
+        x.base ??= x.video.volume;
+        x.video.volume = x.base * l;
+        if (l >= 1) x.base = undefined;
+      }
+    },
     destroy() {
       for (const x of videos) {
         x.video.onerror = null;
@@ -685,6 +755,8 @@ function ownTweet(box, meta, item, fallback) {
   v.onplay = () => localChange(true, v.currentTime);
   v.onpause = () => { if (!v.ended && v.isConnected) localChange(false, v.currentTime); };
   v.ontimeupdate = () => tick(v.currentTime);
+  // el play() inicial se pierde si el vídeo aún no tiene datos (o se cambia de fuente): se reintenta
+  v.oncanplay = () => { if (playing && v.paused) start(); };
   player.volume(level);
-  player.apply(playing, time);
+  player.apply(playing, expected());
 }
