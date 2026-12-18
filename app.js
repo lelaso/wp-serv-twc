@@ -24,7 +24,7 @@ const sid = (() => {
 let items = [], current = null, ws = null, player = null, renderId = 0, timer = null;
 let room = { users: [], admin: null, checkpoint: null }, lastState;
 let playing = true, time = 0, pending = null;
-let browseFrom = null; // índice elegido por fecha, anterior al checkpoint
+let browseFrom = null;
 let quietUntil = 0;
 const quiet = () => { quietUntil = Date.now() + 1500; };
 const isQuiet = () => Date.now() < quietUntil;
@@ -194,7 +194,7 @@ function drawUsers() {
 }
 
 const KINDS = { 1: 'big', 0.5: 'small' };
-let burst = new Map(), laughTimer; // tipo -> (usuario -> {name, count})
+let burst = new Map(), laughTimer;
 const lastSound = {};
 
 const DUCKED = 0.25;
@@ -513,7 +513,7 @@ const players = {
         },
         onError: () => { box.replaceChildren(blocked(item, T.player.youtubeBlocked)); },
         onStateChange: e => {
-          if (e.data === 0) { restarted(); yt.seekTo(0, true); yt.playVideo(); return; } // bucle
+          if (e.data === 0) { restarted(); yt.seekTo(0, true); yt.playVideo(); return; }
           if (e.data === 1) started = true;
           if (e.data === 1 || (e.data === 2 && started)) localChange(e.data === 1, yt.getCurrentTime());
         },
@@ -552,7 +552,7 @@ const players = {
       }
       if (type === 'onCurrentTime') { last = value.currentTime; tick(last); }
       if (type === 'onStateChange') {
-        if (value === 0) { restarted(); post('seekTo', 0); post('play'); return; } // bucle
+        if (value === 0) { restarted(); post('seekTo', 0); post('play'); return; }
         if (value === 1) started = true;
         if (value === 1 || (value === 2 && started)) localChange(value === 1, last);
       }
