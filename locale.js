@@ -11,10 +11,10 @@ window.T = {
 
   login: {
     title: 'The Walking Chaveas',
-    nick: 'Nombre',
+    nick: 'Mote',
     password: 'Contraseña',
     user: 'Usuario',
-    submit: 'Vamo',
+    submit: 'Vamono',
     busy: ' · conectado',
     errors: {
       needPassword: 'Escribe la contraseña.',
@@ -36,12 +36,11 @@ window.T = {
   },
 
   laugh: {
-    small: { button: 'xd', verb: 'reído xd' },
+    small: { button: 'xd', verb: 'reido xd' },
     big: { button: 'XDDDD', verb: 'partido el culo XDDDD' },
     times: n => `×${n}`,
     sep: ', ',
     and: ' y ',
-    // cuando hay aviso de XDDDD encima, el de xd continúa la frase
     continued: '... y ',
     did: (plural, verb) => ` se ${plural ? 'han' : 'ha'} ${verb}`,
   },
@@ -53,15 +52,14 @@ window.T = {
     links: n => `${n} enlaces`,
     checkpointBadge: '⚑ CHECKPOINT',
     description: 'Descripción',
-    // un solo botón: comentarios dentro de la web (YouTube) o la publicación original en el resto
     comments: 'Comentarios',
     original: 'Ver original',
     moreComments: 'Más comentarios',
     commentMeta: c => `${c.author} · ${c.likes} me gusta${c.replies ? ` · ${c.replies} respuestas` : ''}`,
     setCheckpoint: '⚑ Checkpoint',
-    setCheckpointTitle: 'Marcar este enlace como checkpoint',
+    setCheckpointTitle: 'Marcar como checkpoint',
     remove: 'Enlace roto',
-    removeTitle: 'Eliminar este enlace roto',
+    removeTitle: 'Eliminar enlace roto',
     confirmRemove: '¿Eliminar este enlace? Si el mensaje no tiene otros enlaces válidos, se borrará de Discord.',
     removedFromDiscord: 'Mensaje borrado de Discord.',
     removedFromQueue: 'Quitado de la cola (el mensaje sigue en Discord).',
@@ -76,8 +74,8 @@ window.T = {
     giveTitle: name => `Hacer administrador a ${name}`,
     giveConfirm: name => `¿Ceder el control a ${name}?`,
     claim: 'Tomar el control',
-    renameTitle: 'Pulsa para cambiar tu mote',
-    renamePrompt: 'Nuevo mote (vacío para usar tu nombre del servidor)',
+    renameTitle: 'Tu mote: edítalo y sal de la casilla para guardarlo (vacío = tu nombre del servidor)',
+    renamePlaceholder: 'Mote',
     score: name => `Risas de ${name}`,
     reconnecting: 'Reconectando…',
   },
