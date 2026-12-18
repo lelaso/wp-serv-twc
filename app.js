@@ -25,13 +25,15 @@ let items = [], current = null, ws = null, player = null, renderId = 0, timer = 
 let room = { users: [], admin: null, checkpoint: null }, lastState;
 let playing = true, time = 0, pending = null;
 let syncAt = 0, teardown = null, beat = null;
-// 'time' es la posición en el instante syncAt; expected() la lleva al momento actual
 const setTime = t => { time = t; syncAt = performance.now(); };
 const expected = () => time + (playing ? (performance.now() - syncAt) / 1000 : 0);
 let browseFrom = null;
 let quietUntil = 0;
 const quiet = () => { quietUntil = Date.now() + 1500; };
 const isQuiet = () => Date.now() < quietUntil;
+
+const ITEMS_CACHE_KEY = 'wp_items_cache_v1';
+const STATIC_ITEMS_URL = './items.json';
 
 const api = (path, opts = {}) => fetch(window.API_URL + path, {
   ...opts, headers: { Authorization: 'Bearer ' + (userToken || token), 'Content-Type': 'application/json' },
@@ -42,6 +44,34 @@ const day = d => new Date(d).toLocaleDateString(T.dateLocale);
 const openOriginal = url => window.open(url, 'original', 'popup,noopener,width=480,height=800');
 const blocked = (item, text) => el('div', { className: 'notice' }, el('span', { textContent: text }),
   el('button', { className: 'btn primary', textContent: T.player.openWithAccount, onclick: () => openOriginal(item.url) }));
+
+const normalizeItems = data => Array.isArray(data)
+  ? { items: data, complete: true }
+  : data && Array.isArray(data.items)
+    ? { items: data.items, complete: Boolean(data.complete) }
+    : null;
+
+const readCachedItems = () => {
+  try {
+    const raw = store.get(ITEMS_CACHE_KEY);
+    if (!raw) return null;
+    return normalizeItems(JSON.parse(raw));
+  } catch { return null; }
+};
+
+const writeCachedItems = data => {
+  try {
+    store.set(ITEMS_CACHE_KEY, JSON.stringify({ items: data.items, complete: Boolean(data.complete), cachedAt: Date.now() }));
+  } catch {}
+};
+
+const fetchStaticItems = async () => {
+  const r = await fetch(STATIC_ITEMS_URL, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const data = normalizeItems(await r.json());
+  if (!data) throw new Error('Invalid items.json');
+  return data;
+};
 
 const placeholder = () => el('option', { value: '', textContent: T.login.user });
 $('who').replaceChildren(placeholder());
@@ -110,7 +140,6 @@ function enter() {
   $('app').hidden = false;
   loadItems().then(() => { if (lastState !== undefined) lastState ? applyState(lastState) : startDefault(); });
   timer ||= setInterval(loadItems, 30_000);
-  // El administrador emite su posición real cada 3 s; los demás se corrigen si se desvían
   beat ||= setInterval(() => {
     if (!current || !isAdmin() || !playing || isQuiet()) return;
     const t = player?.now?.();
@@ -124,17 +153,30 @@ function logout() {
 }
 
 async function loadItems() {
-  const r = await api('/items');
-  if (r.status === 401) return logout();
-  if (!r.ok) return void toast(await r.text());
-  const data = await r.json();
+  let data = null;
+  let fallback = false;
+  try {
+    const r = await api('/items');
+    if (r.status === 401) return logout();
+    if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
+    data = normalizeItems(await r.json());
+    if (!data) throw new Error('Invalid /items');
+    writeCachedItems(data);
+  } catch (err) {
+    fallback = true;
+    data = readCachedItems();
+    if (!data?.items?.length) {
+      try { data = await fetchStaticItems(); } catch { data = null; }
+    }
+    if (!data) return void toast(err.message);
+  }
   const from = browseFrom !== null ? items[browseFrom]?.id : null;
   items = data.items;
   if (from) browseFrom = Math.max(0, items.findIndex(i => i.id === from));
-  $('loading').hidden = data.complete;
-  if (!data.complete) setTimeout(loadItems, 2500);
+  $('loading').hidden = fallback ? true : data.complete;
+  if (!fallback && !data.complete) setTimeout(loadItems, 2500);
   if (pending && items.some(i => i.id === pending.itemId)) applyState(pending);
-  else if (pending && data.complete) { pending = null; startDefault(); }
+  else if (pending && (data.complete || fallback)) { pending = null; startDefault(); }
   drawQueue();
 }
 
@@ -477,7 +519,6 @@ const frame = src => el('iframe', {
   src, width: '100%', height: '100%', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true,
 });
 
-// Escala un contenido de ancho fijo (Instagram, widget de X) para que llene el escenario
 function fitToStage(box, inner, natW, natH, { min = 0.5, max = 2.5, fixed = false } = {}) {
   const stage = $('stage');
   inner.style.width = natW + 'px';
@@ -562,7 +603,6 @@ const players = {
         else if (state === 1) yt.pauseVideo();
       },
       now: () => ready ? yt.getCurrentTime() : null,
-      // se escala sobre el volumen que tenga el usuario, sin pisarlo
       volume(l) {
         if (!ready) return;
         if (l < 1) { base ??= yt.getVolume(); yt.setVolume(Math.round(base * l)); }
@@ -584,12 +624,10 @@ const players = {
         ready = true;
         post('unMute');
         player.apply(playing, expected());
-        // TikTok carga tarde: damos más margen antes de forzar el silencio
         fallback = muteFallback(() => started,
           () => { wantSound = false; post('mute'); post('play'); },
           () => { wantSound = true; post('unMute'); }, 5000);
       }
-      // El reproductor ignora órdenes hasta que empieza y suele arrancar en silencio: se reactiva el sonido
       if (type === 'onMute' && value && wantSound && retries++ < 5) post('unMute');
       if (type === 'onCurrentTime') { last = value.currentTime; tick(last); }
       if (type === 'onStateChange') {
@@ -618,7 +656,6 @@ const players = {
     box.append(inner);
     let h = 900;
     const fit = fitToStage(box, inner, 540, () => h, { min: 0.4, fixed: true });
-    // Instagram avisa de la altura real de su inserción
     const onMsg = e => {
       if (e.source !== f.contentWindow) return;
       try {
@@ -755,7 +792,6 @@ function ownTweet(box, meta, item, fallback) {
   v.onplay = () => localChange(true, v.currentTime);
   v.onpause = () => { if (!v.ended && v.isConnected) localChange(false, v.currentTime); };
   v.ontimeupdate = () => tick(v.currentTime);
-  // el play() inicial se pierde si el vídeo aún no tiene datos (o se cambia de fuente): se reintenta
   v.oncanplay = () => { if (playing && v.paused) start(); };
   player.volume(level);
   player.apply(playing, expected());
