@@ -78,6 +78,11 @@ window.T = {
     renamePlaceholder: 'Mote',
     score: name => `Risas de ${name}`,
     reconnecting: 'Reconectando…',
+    me: 'Yo',
+  },
+
+  offline: {
+    banner: 'La sala no está disponible ahora mismo (límite diario del servidor). Puedes seguir viendo enlaces por tu cuenta, pero no se sincroniza con los demás. Se reconectará sola.',
   },
 
   player: {

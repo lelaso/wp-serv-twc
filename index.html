@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <form id="login" class="tile">
@@ -45,6 +45,7 @@
 
     <div id="people" class="tile">
       <h2 data-t="people.title"></h2>
+      <p id="offline" role="status" hidden data-t="offline.banner"></p>
       <ul id="users"></ul>
       <div class="row">
         <button id="claim" class="btn small" hidden data-t="people.claim"></button>
@@ -60,7 +61,7 @@
 
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="locale.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="locale.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

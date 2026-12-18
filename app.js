@@ -28,6 +28,11 @@ let syncAt = 0, teardown = null, beat = null;
 const setTime = t => { time = t; syncAt = performance.now(); };
 const expected = () => time + (playing ? (performance.now() - syncAt) / 1000 : 0);
 let browseFrom = null;
+// Modo local: la sala en tiempo real no está disponible (p. ej. límite diario de Cloudflare).
+// Cada persona ve la cola por su cuenta, sin sincronizar, y se reconecta sola cuando la sala vuelve.
+let offline = false, wsFails = 0, wsTimer = null, slow = 0, lastCheckpoint = null;
+try { lastCheckpoint = JSON.parse(store.get('checkpoint') || 'null'); } catch {}
+const RETRY = [1500, 4000, 8000, 15000, 30000, 60000];
 let quietUntil = 0;
 const quiet = () => { quietUntil = Date.now() + 1500; };
 const isQuiet = () => Date.now() < quietUntil;
@@ -38,7 +43,7 @@ const STATIC_ITEMS_URL = './items.json';
 const api = (path, opts = {}) => fetch(window.API_URL + path, {
   ...opts, headers: { Authorization: 'Bearer ' + (userToken || token), 'Content-Type': 'application/json' },
 });
-const isAdmin = () => room.admin === uid;
+const isAdmin = () => offline || room.admin === uid;
 const send = msg => { if (ws?.readyState === 1) ws.send(JSON.stringify(msg)); };
 const day = d => new Date(d).toLocaleDateString(T.dateLocale);
 const openOriginal = url => window.open(url, 'original', 'popup,noopener,width=480,height=800');
@@ -48,8 +53,20 @@ const blocked = (item, text) => el('div', { className: 'notice' }, el('span', { 
 const normalizeItems = data => Array.isArray(data)
   ? { items: data, complete: true }
   : data && Array.isArray(data.items)
-    ? { items: data.items, complete: Boolean(data.complete) }
+    ? { items: data.items, complete: Boolean(data.complete), partial: Boolean(data.partial), since: data.since || '0' }
     : null;
+
+// En modo degradado el Worker solo conoce los últimos mensajes del canal (`partial`): se mezclan con
+// la lista que ya tenemos. Los enlaces guardados que caen dentro de esa ventana y ya no aparecen
+// se descartan (mensaje borrado); los más antiguos se conservan.
+const itemKey = i => { const [m, n] = i.id.split('-'); return [BigInt(m), Number(n)]; };
+const byAge = (a, b) => { const [am, an] = itemKey(a), [bm, bn] = itemKey(b); return am < bm ? -1 : am > bm ? 1 : an - bn; };
+const mergePartial = (base, { items: fresh, since }) => {
+  const from = BigInt(since || '0');
+  const have = new Set(fresh.map(i => i.id));
+  const kept = base.filter(i => have.has(i.id) || BigInt(i.msgId) < from);
+  return [...new Map([...kept, ...fresh].map(i => [i.id, i])).values()].sort(byAge);
+};
 
 const readCachedItems = () => {
   try {
@@ -132,14 +149,20 @@ function backToLogin(message) {
   $('app').hidden = true;
   $('login').hidden = false;
   $('error').textContent = message;
+  offline = false; wsFails = 0;
+  $('offline').hidden = true;
   auth().catch(showError);
 }
 function enter() {
   if (!$('app').hidden) return;
   $('login').hidden = true;
   $('app').hidden = false;
-  loadItems().then(() => { if (lastState !== undefined) lastState ? applyState(lastState) : startDefault(); });
-  timer ||= setInterval(loadItems, 30_000);
+  loadItems().then(() => {
+    if (lastState !== undefined) lastState ? applyState(lastState) : startDefault();
+    else if (offline) startOffline();
+  });
+  // En modo local la cola casi no cambia: se consulta con menos frecuencia para no gastar peticiones
+  timer ||= setInterval(() => { if (!offline || ++slow % 10 === 0) loadItems(); }, 30_000);
   beat ||= setInterval(() => {
     if (!current || !isAdmin() || !playing || isQuiet()) return;
     const t = player?.now?.();
@@ -161,6 +184,7 @@ async function loadItems() {
     if (!r.ok) throw new Error(await r.text() || `HTTP ${r.status}`);
     data = normalizeItems(await r.json());
     if (!data) throw new Error('Invalid /items');
+    if (data.partial) data = { items: mergePartial(items.length ? items : (readCachedItems()?.items || []), data), complete: true };
     writeCachedItems(data);
   } catch (err) {
     fallback = true;
@@ -181,13 +205,26 @@ async function loadItems() {
 }
 
 function connect() {
-  ws = new WebSocket(window.API_URL.replace(/^http/, 'ws') + '/ws');
-  ws.onopen = () => { send({ type: 'auth', token: userToken, sid, nick }); $('status').textContent = ''; };
-  const ping = setInterval(() => { if (ws.readyState === 1) ws.send('ping'); }, 25_000);
-  ws.onmessage = e => {
+  clearTimeout(wsTimer);
+  const sock = ws = new WebSocket(window.API_URL.replace(/^http/, 'ws') + '/ws');
+  let alive = false; // true cuando la sala ha respondido a la autenticación (no basta con abrir el socket)
+  sock.onopen = () => send({ type: 'auth', token: userToken, sid, nick });
+  const ping = setInterval(() => { if (sock.readyState === 1) sock.send('ping'); }, 25_000);
+  sock.onmessage = e => {
     if (e.data === 'pong') return;
     const m = JSON.parse(e.data);
-    if (m.type === 'room') { room = m; enter(); drawUsers(); drawQueue(); }
+    // La sala no puede leer/guardar datos ahora mismo: se cierra y el cierre gestiona el reintento
+    if (m.type === 'error') { alive = false; return sock.close(); }
+    if (m.type === 'room') {
+      alive = true; wsFails = 0;
+      if (offline) goOnline();
+      room = m;
+      lastCheckpoint = m.checkpoint;
+      store.set('checkpoint', JSON.stringify(m.checkpoint));
+      store.set('score', String(m.users.find(u => u.id === uid)?.score || 0));
+      $('status').textContent = '';
+      enter(); drawUsers(); drawQueue();
+    }
     if (m.type === 'state') {
       lastState = m.state;
       if (items.length) m.state ? applyState(m.state) : startDefault();
@@ -196,15 +233,48 @@ function connect() {
     if (m.type === 'refresh') loadItems();
     if (m.type === 'removed') toast(m.deleted ? T.queue.removedFromDiscord : T.queue.removedFromQueue);
   };
-  ws.onclose = e => {
+  sock.onclose = async e => {
     clearInterval(ping);
+    if (sock !== ws) return;
     if (e.code === 4001) return logout();
-    if (e.code === 4002) return backToLogin(T.login.errors.gone);
+    if (e.code === 4002 && await confirmGone()) return backToLogin(T.login.errors.gone);
     if (e.code === 4003) return backToLogin(T.login.errors.taken);
     if (e.code === 4004) return backToLogin(T.login.errors.otherTab);
-    $('status').textContent = T.people.reconnecting;
-    setTimeout(connect, 2000);
+    // Cualquier otro cierre es un fallo de conexión o de la sala. Dos seguidos sin llegar a entrar
+    // en la sala → modo local; mientras tanto se reintenta cada vez más despacio (máx. 1 minuto).
+    wsFails = alive ? 0 : wsFails + 1;
+    if (wsFails >= 2) goOffline();
+    else if (!offline) $('status').textContent = T.people.reconnecting;
+    wsTimer = setTimeout(connect, RETRY[Math.max(0, Math.min(wsFails, RETRY.length) - 1)]);
   };
+}
+// El servidor dice "usuario desconocido" también cuando falla al leer los miembros: se comprueba antes de expulsar
+async function confirmGone() {
+  try {
+    const r = await api('/members');
+    return r.ok && !(await r.json()).some(m => m.id === uid);
+  } catch { return false; }
+}
+function goOffline() {
+  if (offline) return;
+  offline = true;
+  room = { users: [{ id: uid, name: nick || T.people.me, score: Number(store.get('score')) || 0, online: true }], admin: uid, checkpoint: lastCheckpoint };
+  $('offline').hidden = false;
+  $('status').textContent = '';
+  const shown = !$('app').hidden;
+  enter();
+  if (shown) startOffline();
+  drawUsers(); drawQueue();
+}
+function goOnline() {
+  offline = false;
+  $('offline').hidden = true;
+}
+// Sin sala no hay estado compartido: se empieza por lo último que viste aquí, o por el checkpoint
+function startOffline() {
+  if (current || !items.length) return;
+  const last = items.findIndex(i => i.id === store.get('last_item'));
+  choose(items[last >= 0 ? last : startIndex()].id);
 }
 function startDefault() {
   if (!current && items.length && isAdmin()) choose(items[startIndex()].id);
@@ -225,16 +295,18 @@ function nickInput(u) {
 }
 $('users').addEventListener('focusout', () => setTimeout(drawUsers));
 $('claim').onclick = () => send({ type: 'claim' });
-$('add1').onclick = () => send({ type: 'add', amount: 1 });
-$('add05').onclick = () => send({ type: 'add', amount: 0.5 });
+// En modo local las risas solo se ven y oyen aquí (no se guardan ni llegan a los demás)
+const addLaugh = amount => offline ? laugh({ id: uid, name: nick || T.people.me, amount }) : send({ type: 'add', amount });
+$('add1').onclick = () => addLaugh(1);
+$('add05').onclick = () => addLaugh(0.5);
 
 function drawUsers() {
   $('claim').hidden = isAdmin() || room.users.some(u => u.id === room.admin && u.online);
   if (document.activeElement?.matches('.score, .nick')) return;
   $('users').replaceChildren(...room.users.map(u => {
     const mine = u.id === uid;
-    const score = el('input', { className: 'score', type: 'number', step: '0.5', value: u.score, readOnly: !mine, ariaLabel: T.people.score(u.name) });
-    if (mine) score.onchange = () => { send({ type: 'score', value: Number(score.value) }); score.blur(); };
+    const score = el('input', { className: 'score', type: 'number', step: '0.5', value: u.score, readOnly: !mine || offline, ariaLabel: T.people.score(u.name) });
+    if (mine && !offline) score.onchange = () => { send({ type: 'score', value: Number(score.value) }); score.blur(); };
     return el('li', { className: `${mine ? 'me' : ''} ${u.online ? '' : 'off'}` },
       mine ? nickInput(u) : el('span', { className: 'name', textContent: u.name }),
       u.id === room.admin && el('span', { className: 'role', textContent: T.people.admin }),
@@ -392,7 +464,7 @@ function drawQueue() {
   $('back').hidden = !admin || from >= start;
   const shown = items.slice(from);
   const meta = metas.get(current?.id) || {};
-  const signature = JSON.stringify([current?.id, meta, admin, room.checkpoint?.itemId, comments.get(current?.id), shown.map(i => [i.id, i.message])]);
+  const signature = JSON.stringify([current?.id, meta, admin, offline, room.checkpoint?.itemId, comments.get(current?.id), shown.map(i => [i.id, i.message])]);
   if (signature === drawn) return;
   drawn = signature;
 
@@ -410,7 +482,8 @@ function drawQueue() {
         marked && el('span', { className: 'badge', textContent: T.queue.checkpointBadge })),
       !active && first.message && el('span', { className: 'snippet', textContent: first.message.slice(0, 60) }));
     const li = el('li', { className: `card ${active ? 'on' : ''} ${marked ? 'cp' : ''}` }, head);
-    if (active) li.append(...(admin ? [sideActions()] : []), details(group, meta, admin));
+    // Marcar checkpoint y eliminar enlaces dependen de la sala: no se ofrecen en modo local
+    if (active) li.append(...(admin && !offline ? [sideActions()] : []), details(group, meta, admin));
     return li;
   }));
   $('queue').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -451,8 +524,8 @@ function details(group, meta, admin) {
 async function loadComments(item) {
   const prev = comments.get(item.id);
   if (item.platform !== 'youtube') return openOriginal(item.url);
-  const r = await api(`/comments?id=${encodeURIComponent(item.id)}&page=${prev?.next || ''}`);
-  const d = r.ok ? await r.json() : { unavailable: true };
+  const r = await api(`/comments?id=${encodeURIComponent(item.id)}&page=${prev?.next || ''}`).catch(() => null);
+  const d = r?.ok ? await r.json() : { unavailable: true };
   if (d.unavailable) return openOriginal(item.url);
   comments.set(item.id, { list: [...(prev?.list || []), ...d.list], next: d.next });
   drawn = ''; drawQueue();
@@ -495,6 +568,7 @@ async function show(id) {
   if (!item) return;
   const mine = ++renderId;
   current = item;
+  store.set('last_item', item.id);
   player?.destroy?.();
   player = null;
   teardown?.(); teardown = null;
@@ -505,7 +579,8 @@ async function show(id) {
 
   let meta = {};
   if (item.platform !== 'instagram') {
-    try { const r = await api('/meta?id=' + encodeURIComponent(id)); if (r.ok) meta = await r.json(); } catch {}
+    // `u` solo lo usa el Worker en modo degradado (no tiene la lista de enlaces); la sala lo ignora
+    try { const r = await api('/meta?id=' + encodeURIComponent(id) + '&u=' + encodeURIComponent(item.url)); if (r.ok) meta = await r.json(); } catch {}
     if (mine !== renderId) return;
     metas.set(id, meta);
     drawQueue();

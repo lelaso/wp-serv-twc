@@ -82,6 +82,7 @@ small,.meta{font-size:var(--fs-s);color:var(--muted)}
 .score{width:76px;text-align:right;padding:3px 6px;font-variant-numeric:tabular-nums}
 .score[readonly]{background:none}
 #status:empty{display:none}
+#offline{padding:6px 10px;border-left:3px solid var(--danger);background:var(--raised);border-radius:var(--radius-s);font-size:var(--fs-s)}
 .adds{display:flex;gap:var(--gap)}
 #add1{flex:1.6}
 
