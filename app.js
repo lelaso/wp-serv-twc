@@ -1,4 +1,3 @@
-// Los textos están en locale.js (objeto T).
 const $ = id => document.getElementById(id);
 const tr = path => path.split('.').reduce((o, k) => o?.[k], T);
 const store = {
@@ -11,7 +10,6 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 
-// textos estáticos de index.html
 document.title = T.title;
 const bindings = { t: (n, v) => { n.textContent = v; }, tPh: (n, v) => { n.placeholder = v; },
   tAria: (n, v) => n.setAttribute('aria-label', v), tTitle: (n, v) => { n.title = v; } };
@@ -20,7 +18,6 @@ for (const [key, set] of Object.entries(bindings)) {
 }
 
 let token = store.get('token'), uid = store.get('uid'), nick = store.get('nick'), userToken = '';
-// identifica esta pestaña para que pueda reconectar sin chocar consigo misma
 const sid = (() => {
   try { return sessionStorage.sid ||= crypto.randomUUID(); } catch { return crypto.randomUUID(); }
 })();
@@ -42,7 +39,6 @@ const openOriginal = url => window.open(url, 'original', 'popup,noopener,width=4
 const blocked = (item, text) => el('div', { className: 'notice' }, el('span', { textContent: text }),
   el('button', { className: 'btn primary', textContent: T.player.openWithAccount, onclick: () => openOriginal(item.url) }));
 
-// ---------- acceso: mote, usuario y contraseña en la misma pantalla ----------
 const placeholder = () => el('option', { value: '', textContent: T.login.user });
 $('who').replaceChildren(placeholder());
 $('nick').value = nick;
@@ -52,7 +48,6 @@ let verifiedPw = '', membersLoaded = false, authing = null;
 const showError = err => {
   $('error').textContent = err instanceof TypeError ? T.login.errors.noServer : err.message;
 };
-// comprueba la contraseña y carga los usuarios (la lista no se pide hasta entonces)
 const auth = () => authing ||= (async () => {
   const pw = $('pass').value;
   if (pw && pw !== verifiedPw) {
@@ -84,7 +79,7 @@ $('login').onsubmit = async e => {
     const r = await api('/join', { method: 'POST', body: JSON.stringify({ userId: uid }) });
     if (!r.ok) return logout();
     userToken = (await r.json()).token;
-    connect(); // la sala solo se muestra si el servidor acepta al usuario
+    connect();
   } catch (err) { showError(err); }
 };
 async function loadMembers() {
@@ -132,7 +127,6 @@ async function loadItems() {
   drawQueue();
 }
 
-// ---------- sala ----------
 function connect() {
   ws = new WebSocket(window.API_URL.replace(/^http/, 'ws') + '/ws');
   ws.onopen = () => { send({ type: 'auth', token: userToken, sid, nick }); $('status').textContent = ''; };
@@ -159,40 +153,37 @@ function connect() {
     setTimeout(connect, 2000);
   };
 }
-// sin estado previo en la sala, el administrador abre el primero
 function startDefault() {
   if (!current && items.length && isAdmin()) choose(items[startIndex()].id);
 }
 const sendState = () => { if (current && isAdmin()) send({ type: 'state', itemId: current.id, playing, time }); };
 
-// el mote se cambia pulsando sobre el propio nombre en la lista de conectados
-function rename() {
-  const me = room.users.find(u => u.id === uid);
-  const n = prompt(T.people.renamePrompt, me?.name || '');
-  if (n === null) return;
-  nick = n.trim();
-  store.set('nick', nick);
-  send({ type: 'nick', name: nick });
+function nickInput(u) {
+  const input = el('input', {
+    className: 'name nick', value: u.name, maxLength: 24, autocomplete: 'off',
+    title: T.people.renameTitle, ariaLabel: T.people.renameTitle, placeholder: T.people.renamePlaceholder,
+  });
+  input.onchange = () => { nick = input.value.trim(); store.set('nick', nick); send({ type: 'nick', name: nick }); };
+  input.onkeydown = e => {
+    if (e.key === 'Escape') input.value = u.name;
+    if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+  };
+  return input;
 }
+$('users').addEventListener('focusout', () => setTimeout(drawUsers));
 $('claim').onclick = () => send({ type: 'claim' });
 $('add1').onclick = () => send({ type: 'add', amount: 1 });
 $('add05').onclick = () => send({ type: 'add', amount: 0.5 });
 
 function drawUsers() {
   $('claim').hidden = isAdmin() || room.users.some(u => u.id === room.admin && u.online);
-  if (document.activeElement?.classList.contains('score')) return;
+  if (document.activeElement?.matches('.score, .nick')) return;
   $('users').replaceChildren(...room.users.map(u => {
     const mine = u.id === uid;
     const score = el('input', { className: 'score', type: 'number', step: '0.5', value: u.score, readOnly: !mine, ariaLabel: T.people.score(u.name) });
     if (mine) score.onchange = () => { send({ type: 'score', value: Number(score.value) }); score.blur(); };
     return el('li', { className: `${mine ? 'me' : ''} ${u.online ? '' : 'off'}` },
-      mine
-        ? el('span', {
-          className: 'name editable', textContent: u.name, title: T.people.renameTitle,
-          role: 'button', tabIndex: 0, onclick: rename,
-          onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rename(); } },
-        })
-        : el('span', { className: 'name', textContent: u.name }),
+      mine ? nickInput(u) : el('span', { className: 'name', textContent: u.name }),
       u.id === room.admin && el('span', { className: 'role', textContent: T.people.admin }),
       isAdmin() && !mine && u.online && el('button', {
         className: 'btn small', textContent: T.people.give, title: T.people.giveTitle(u.name),
@@ -202,20 +193,28 @@ function drawUsers() {
   }));
 }
 
-// ---------- risas ----------
 const KINDS = { 1: 'big', 0.5: 'small' };
 let burst = new Map(), laughTimer; // tipo -> (usuario -> {name, count})
 const lastSound = {};
 
-// mientras suena un efecto, el resto de la web baja su volumen (el vídeo sigue reproduciéndose)
+const DUCKED = 0.25;
 const clips = new Set();
-const DUCKED = 0.15;
-const duck = () => player?.duck?.(clips.size > 0);
+let level = 1, fade;
+function fadeTo(target) {
+  clearInterval(fade);
+  const step = target < level ? 0.25 : 0.05;
+  fade = setInterval(() => {
+    level = Math.abs(target - level) <= step ? target : level + Math.sign(target - level) * step;
+    player?.volume?.(level);
+    if (level === target) clearInterval(fade);
+  }, 40);
+}
+const duck = () => fadeTo(clips.size ? DUCKED : 1);
 function playLaugh(type) {
-  if (Date.now() - (lastSound[type] || 0) < 400) return; // pulsaciones casi simultáneas: un solo sonido
+  if (Date.now() - (lastSound[type] || 0) < 400) return;
   lastSound[type] = Date.now();
   const clip = new Audio(T.assets[KINDS[type]].sound);
-  clip.volume = 0.6;
+  clip.volume = 0.8;
   const done = () => { if (clips.delete(clip)) duck(); };
   clip.onended = clip.onerror = done;
   clips.add(clip);
@@ -230,7 +229,6 @@ function laugh(m) {
   drawLaughs(m.amount, entry);
 }
 
-// nombres con color propio, separados por comas y una "y" final
 const nameNodes = names => names.flatMap((n, i) => [
   i && (i === names.length - 1 ? T.laugh.and : T.laugh.sep),
   el('span', { className: 'who', textContent: n }),
@@ -239,11 +237,10 @@ const nameNodes = names => names.flatMap((n, i) => [
 function laughRow(type) {
   const row = el('div', { className: 'laughrow' }, el('div', { className: 'faces' }), el('p'));
   row.dataset.type = type;
-  type === 1 ? $('laugh').prepend(row) : $('laugh').append(row); // XDDDD siempre arriba
+  type === 1 ? $('laugh').prepend(row) : $('laugh').append(row);
   return row;
 }
 
-// por cada tipo: un gif por persona (se van sumando en fila) y debajo "Nombre se ha reído xd ×N"
 function drawLaughs(type, changed) {
   clearTimeout(laughTimer);
   const both = burst.has(1) && burst.has(0.5);
@@ -280,7 +277,6 @@ function endLaugh() {
     $('laugh').hidden = true;
   }, 300);
 }
-// se cierra pulsando en cualquier parte (salvo en los propios botones de risa)
 addEventListener('click', e => { if (!$('laugh').hidden && !e.target.closest('.adds')) endLaugh(); });
 
 let toastTimer;
@@ -291,7 +287,6 @@ function toast(text) {
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3500);
 }
 
-// ---------- sincronización ----------
 function applyState(s) {
   if (!items.some(i => i.id === s.itemId)) {
     if (pending?.itemId !== s.itemId) { pending = s; loadItems(); }
@@ -304,7 +299,6 @@ function applyState(s) {
   if (current?.id !== s.itemId) show(s.itemId);
   else player?.apply(playing, time);
 }
-// solo los cambios del administrador se comparten
 function localChange(isPlaying, t) {
   if (!isAdmin()) return;
   const jumped = Math.abs(t - time) > 2.5;
@@ -318,14 +312,11 @@ function tick(t) {
   if (Math.abs(t - time) > 2.5) localChange(playing, t);
   else time = t;
 }
-// al terminar un vídeo cada navegador lo reinicia por su cuenta (sin enviar nada)
 function restarted() { quiet(); time = 0; playing = true; }
 
-// ---------- cola ----------
 const metas = new Map(), comments = new Map();
 let drawn = '';
 
-// primer enlace desde el checkpoint (si se borró, el siguiente por fecha)
 function startIndex() {
   const cp = room.checkpoint;
   if (!cp) return 0;
@@ -361,20 +352,29 @@ function drawQueue() {
     const marked = group.some(i => i.id === room.checkpoint?.itemId);
     const platforms = [...new Set(group.map(i => T.platforms[i.platform]))].join(' + ');
     const head = el('button', { className: 'head', disabled: !admin, onclick: () => choose(first.id) },
-      el('strong', { textContent: `${platforms} · ${first.sender}` }),
+      el('strong', {}, platforms, el('span', { className: 'soft', textContent: ` · ${first.sender}` })),
       el('small', { textContent: day(first.sentAt) + (group.length > 1 ? ` · ${T.queue.links(group.length)}` : '') },
         marked && el('span', { className: 'badge', textContent: T.queue.checkpointBadge })),
       !active && first.message && el('span', { className: 'snippet', textContent: first.message.slice(0, 60) }));
     const li = el('li', { className: `card ${active ? 'on' : ''} ${marked ? 'cp' : ''}` }, head);
-    if (active) li.append(details(group, meta, admin));
+    if (active) li.append(...(admin ? [sideActions()] : []), details(group, meta, admin));
     return li;
   }));
   $('queue').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 
+function sideActions() {
+  const here = room.checkpoint?.itemId === current.id;
+  return el('div', { className: 'side' },
+    !here && el('button', {
+      className: 'btn small', textContent: T.queue.setCheckpoint, title: T.queue.setCheckpointTitle,
+      onclick: () => { browseFrom = null; send({ type: 'checkpoint', itemId: current.id, sentAt: current.sentAt, playing, time }); },
+    }),
+    el('button', { className: 'btn small danger', textContent: T.queue.remove, title: T.queue.removeTitle, onclick: () => remove(current) }));
+}
+
 function details(group, meta, admin) {
   const caption = meta.caption || current.caption;
-  const here = room.checkpoint?.itemId === current.id;
   const c = comments.get(current.id);
   const youtube = current.platform === 'youtube';
   return el('div', { className: 'body' },
@@ -386,23 +386,15 @@ function details(group, meta, admin) {
     caption && el('div', { className: 'about' },
       el('small', { textContent: meta.creator || T.queue.description }),
       el('p', { className: 'caption', textContent: caption, onclick: e => e.currentTarget.classList.toggle('open') })),
-    // un solo botón para comentarios / original; el resto son acciones de administrador
-    el('div', { className: 'actions' },
-      el('button', {
-        className: 'btn primary grow', textContent: youtube ? T.queue.comments : T.queue.original,
-        onclick: () => loadComments(current),
-      }),
-      admin && !here && el('button', {
-        className: 'btn', textContent: T.queue.setCheckpoint, title: T.queue.setCheckpointTitle,
-        onclick: () => { browseFrom = null; send({ type: 'checkpoint', itemId: current.id, sentAt: current.sentAt, playing, time }); },
-      }),
-      admin && el('button', { className: 'btn danger', textContent: T.queue.remove, title: T.queue.removeTitle, onclick: () => remove(current) })),
+    el('button', {
+      className: 'btn primary', textContent: youtube ? T.queue.comments : T.queue.original,
+      onclick: () => loadComments(current),
+    }),
     c && el('div', { className: 'comments' },
       ...c.list.map(x => el('div', {}, el('small', { textContent: T.queue.commentMeta(x) }), el('p', { textContent: x.text }))),
       c.next && el('button', { className: 'btn small', textContent: T.queue.moreComments, onclick: () => loadComments(current) })));
 }
 
-// cada usuario lee los comentarios por su cuenta
 async function loadComments(item) {
   const prev = comments.get(item.id);
   if (item.platform !== 'youtube') return openOriginal(item.url);
@@ -445,7 +437,6 @@ $('date').onchange = () => {
   choose(items[n].id);
 };
 
-// ---------- reproductores ----------
 async function show(id) {
   const item = items.find(i => i.id === id);
   if (!item) return;
@@ -474,12 +465,10 @@ const frame = src => el('iframe', {
   src, width: '100%', height: '100%', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true,
 });
 
-// si el navegador bloquea el sonido, se reproduce en silencio y se ofrece activarlo
 function offerSound(enable) {
   $('unmute').hidden = false;
   $('unmute').onclick = () => { enable(); $('unmute').hidden = true; };
 }
-// a los 2 s sin arrancar: reproduce en silencio y ofrece activar el sonido
 const muteFallback = (started, silence, restore) => setTimeout(() => {
   if (!playing || started()) return;
   quiet();
@@ -517,12 +506,11 @@ const players = {
       events: {
         onReady: () => {
           ready = true;
-          yt.unMute(); yt.setVolume(clips.size ? DUCKED * 100 : 100);
+          yt.unMute(); yt.setVolume(level * 100);
           player.apply(playing, time);
           poll = setInterval(() => tick(yt.getCurrentTime()), 1000);
           fallback = muteFallback(() => started, () => { yt.mute(); yt.playVideo(); }, () => yt.unMute());
         },
-        // vídeo con restricción de edad o sin permiso de inserción
         onError: () => { box.replaceChildren(blocked(item, T.player.youtubeBlocked)); },
         onStateChange: e => {
           if (e.data === 0) { restarted(); yt.seekTo(0, true); yt.playVideo(); return; } // bucle
@@ -541,7 +529,7 @@ const players = {
         if (p) yt.playVideo();
         else if (state === 1) yt.pauseVideo();
       },
-      duck(on) { if (ready) yt.setVolume(on ? DUCKED * 100 : 100); },
+      volume(l) { if (ready) yt.setVolume(Math.round(l * 100)); },
       destroy() { clearInterval(poll); clearTimeout(fallback); yt.destroy(); },
     };
   },
@@ -549,7 +537,7 @@ const players = {
   tiktok(box, id) {
     const f = frame(`https://www.tiktok.com/player/v1/${id}?autoplay=1&loop=1&description=0&rel=0`);
     box.append(f);
-    let ready = false, started = false, last = 0, fallback, silenced = false;
+    let ready = false, started = false, last = 0, fallback;
     const post = (type, value) => f.contentWindow?.postMessage({ type, value, 'x-tiktok-player': true }, 'https://www.tiktok.com');
     const onMsg = e => {
       if (e.source !== f.contentWindow || !e.data?.['x-tiktok-player']) return;
@@ -559,8 +547,8 @@ const players = {
         post('unMute');
         player.apply(playing, time);
         fallback = muteFallback(() => started,
-          () => { silenced = true; post('mute'); post('play'); },
-          () => { silenced = false; post('unMute'); });
+          () => { post('mute'); post('play'); },
+          () => post('unMute'));
       }
       if (type === 'onCurrentTime') { last = value.currentTime; tick(last); }
       if (type === 'onStateChange') {
@@ -577,45 +565,86 @@ const players = {
         if (Math.abs(last - t) > 1.5) post('seekTo', t);
         post(p ? 'play' : 'pause');
       },
-      duck(on) { if (ready && !silenced) post(on ? 'mute' : 'unMute'); },
       destroy() { clearTimeout(fallback); removeEventListener('message', onMsg); },
     };
   },
 
-  // Instagram no deja controlar su inserción: no hay autoplay, bucle ni sincronización
   instagram(box, id, item) {
     box.append(frame(`https://www.instagram.com/${item.kind}/${id}/embed/captioned/`));
   },
 
-  async twitter(box, id, item, mine, meta) {
-    if (meta.tweet) return ownTweet(box, meta, item);
-    // respaldo: inserción oficial de X
-    try {
-      await twitterApi();
-      if (mine !== renderId) return;
-      const node = await window.twttr.widgets.createTweet(id, box, { theme: 'dark', conversation: 'none', dnt: true, lang: 'es' });
-      if (!node) box.append(T.player.tweetNoEmbed);
-    } catch {
-      box.append(T.player.tweetNoLoad);
-    }
+  twitter(box, id, item, mine, meta) {
+    const official = () => { if (mine === renderId) { player?.destroy?.(); player = null; box.replaceChildren(); return officialTweet(box, id, mine); } };
+    return meta.tweet ? ownTweet(box, meta, item, official) : officialTweet(box, id, mine);
   },
 };
 
-// tuit propio: hilo de respuestas, tuit principal y citas anidadas
-function ownTweet(box, meta, item) {
+async function officialTweet(box, id, mine) {
+  try {
+    await twitterApi();
+    if (mine !== renderId) return;
+    const node = await window.twttr.widgets.createTweet(id, box, { theme: 'dark', conversation: 'none', dnt: true, lang: 'es' });
+    if (!node) box.append(T.player.tweetNoEmbed);
+  } catch {
+    box.append(T.player.tweetNoLoad);
+  }
+}
+
+const splitAuthor = a => {
+  const m = /^(.*?)[\s(·-]*(@\w+)\)?\s*$/.exec(a || '');
+  return m && m[1].trim() ? [m[1].trim(), m[2]] : [a || '', ''];
+};
+let hlsReady;
+const hlsApi = () => hlsReady ||= new Promise((res, rej) => document.head.append(el('script', {
+  src: 'https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js',
+  onload: () => res(window.Hls), onerror: () => { hlsReady = null; rej(); },
+})));
+function attachVideo(video, src, fail) {
+  if (!src) return fail('sin url');
+  if (!/\.m3u8/i.test(src) || video.canPlayType('application/vnd.apple.mpegurl')) { video.src = src; return; }
+  hlsApi().then(Hls => {
+    if (!Hls.isSupported()) throw 0;
+    video.hls = new Hls();
+    video.hls.loadSource(src);
+    video.hls.attachMedia(video);
+    video.hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) fail(); });
+  }).catch(fail);
+}
+
+function ownTweet(box, meta, item, fallback) {
   const videos = [];
+  let failed = false;
+  const fail = (src, err) => {
+    if (failed) return;
+    failed = true;
+    console.warn('No se puede reproducir el vídeo de X', src, err);
+    fallback();
+  };
   const build = (t, kind) => {
+    const [name, handle] = splitAuthor(t.author);
     const node = el('article', { className: `tweet ${kind}` },
-      t.author && el('small', { textContent: t.author }),
-      t.text && el('p', { textContent: t.text }));
-    // contenido para adultos: cada uno lo abre con su propia cuenta de X
+      t.author && el('header', { className: 'author' }, el('strong', { textContent: name }), handle && el('span', { className: 'soft', textContent: handle })),
+      t.text && el('p', { className: 'text', textContent: t.text }));
     if (t.sensitive) node.append(blocked(item, T.player.tweetSensitive));
     else if (t.photos.length || t.videos.length) {
       const media = el('div', { className: 'media' });
+      media.dataset.n = t.photos.length + t.videos.length;
       for (const src of t.photos) media.append(el('img', { src, alt: T.player.tweetImage, referrerPolicy: 'no-referrer' }));
       for (const v of t.videos) {
-        const video = el('video', { src: v.url, poster: v.poster || '', controls: true, loop: true, playsInline: true, preload: 'metadata' });
-        video.setAttribute('referrerpolicy', 'no-referrer');
+        const video = el('video', { poster: v.poster || '', controls: true, loop: true, playsInline: true, preload: 'metadata', muted: !!v.gif });
+        const srcs = [v.url, ...(v.alt || [])].filter(Boolean);
+        let n = 0;
+        const load = () => {
+          const mine = n;
+          const bad = err => {
+            if (mine !== n) return;
+            video.hls?.destroy(); video.hls = null;
+            if (++n < srcs.length) load(); else fail(srcs[0], err);
+          };
+          video.onerror = () => bad(video.error?.code);
+          attachVideo(video, srcs[n], bad);
+        };
+        load();
         media.append(video);
         videos.push({ video, main: kind === 'main' });
       }
@@ -628,7 +657,6 @@ function ownTweet(box, meta, item) {
   box.append(el('div', { className: 'thread' }, ...meta.parents.map(t => build(t, 'parent')), main));
   if (meta.parents.length) main.scrollIntoView({ block: 'nearest' });
 
-  // se sincroniza el vídeo principal (o el primero que haya)
   const v = (videos.find(x => x.main) || videos[0])?.video;
   if (!v) return;
   const start = () => v.play().catch(err => {
@@ -643,11 +671,20 @@ function ownTweet(box, meta, item) {
       if (Math.abs(v.currentTime - t) > 1.5) v.currentTime = t;
       if (p) start(); else v.pause();
     },
-    duck(on) { v.volume = on ? DUCKED : 1; },
-    destroy() { for (const x of videos) { x.video.pause(); x.video.removeAttribute('src'); x.video.load(); } },
+    volume(l) { for (const x of videos) x.video.volume = l; },
+    destroy() {
+      for (const x of videos) {
+        x.video.onerror = null;
+        x.video.pause();
+        x.video.hls?.destroy();
+        x.video.removeAttribute('src');
+        x.video.load();
+      }
+    },
   };
   v.onplay = () => localChange(true, v.currentTime);
   v.onpause = () => { if (!v.ended && v.isConnected) localChange(false, v.currentTime); };
   v.ontimeupdate = () => tick(v.currentTime);
+  player.volume(level);
   player.apply(playing, time);
 }
