@@ -5,10 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
-<!-- Los textos viven en locale.js: data-t (contenido), data-t-ph (placeholder), data-t-aria, data-t-title -->
 <form id="login" class="tile">
   <h1 data-t="login.title"></h1>
   <input id="nick" maxlength="24" required data-t-ph="login.nick" data-t-aria="login.nick" autocomplete="nickname">
@@ -23,6 +22,7 @@
     <section id="stage">
       <div id="player"></div>
       <button id="unmute" class="btn primary" hidden data-t="player.unmute"></button>
+      <div id="laugh" role="status" hidden></div>
     </section>
     <div id="bar" class="tile">
       <div id="nav">
@@ -58,10 +58,9 @@
   </aside>
 </div>
 
-<div id="laugh" role="status" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="locale.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="locale.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
