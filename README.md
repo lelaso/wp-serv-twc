@@ -43,8 +43,19 @@ Sube el repositorio a GitHub y activa Pages desde `main` / root.
 ## Versión 3
 - Bot: activa **Server Members Intent** (Developer Portal → Bot).
 - Comentarios de YouTube (opcional): crea una clave de "YouTube Data API v3" en Google Cloud y guárdala con `npx wrangler secret put YT_API_KEY`.
-- GIF de las risas: añade `xd.gif` (+0,5) y `xdddd.gif` (+1) junto a `index.html`.
+- Imágenes de las risas: `xd.avif` (+0,5) y `xdddd.avif` (+1) junto a `index.html`. Si falta alguna, el aviso sale solo con texto.
 - Cada usuario de Discord admite una sola sesión. El administrador puede añadir a mano a quien no aparezca.
 - El primero que entra es el administrador. Si no está conectado, otro puede tomar el control.
 - Cada persona elige su usuario tras la contraseña; la web no comprueba que sea realmente esa persona.
-- Sonidos de risa: opcionalmente añade `xd.mp3` y `xdddd.mp3` junto a `index.html`; si no, suena un efecto generado.
+- Sonidos: `xd.mp3` y `xdddd.mp3` (de ejemplo). Sustitúyelos por los tuyos con el mismo nombre.
+
+## Textos
+Todos los textos de la web están en `locale.js`. Para cambiar uno, edítalo ahí. Los nombres de los archivos de imagen y sonido de las risas también están en ese archivo. (Los mensajes de error que envía el servicio, en `worker/src`, no están en `locale.js`.)
+
+## Despliegue automático (Codespaces)
+1. Copia `.env.example` a `.env` y pon tu `CLOUDFLARE_API_TOKEN`.
+2. `npm run deploy` despliega el servicio y sube la web a GitHub (commit + push).
+   - `npm run deploy:secrets` sube además los secretos que haya en `.env`.
+   - `node deploy.mjs --no-push` despliega solo el servicio.
+3. El script se detiene si `.env` apareciera en Git.
+Alternativa sin archivo: guarda `CLOUDFLARE_API_TOKEN` como secreto de usuario de Codespaces (GitHub → Settings → Codespaces → Secrets); con ese secreto puedes ejecutar `cd worker && npx wrangler deploy` sin `.env`.

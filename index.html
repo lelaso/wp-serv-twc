@@ -5,47 +5,59 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
+<!-- Los textos viven en locale.js: data-t (contenido), data-t-ph (placeholder), data-t-aria, data-t-title -->
 <form id="login" class="tile">
-  <h1>Watchparty</h1>
-  <input id="pass" type="password" placeholder="Contraseña" autocomplete="current-password">
-  <select id="who" hidden aria-label="Quién eres"></select>
-  <button class="btn primary">Continuar</button>
+  <h1 data-t="login.title"></h1>
+  <input id="nick" maxlength="24" required data-t-ph="login.nick" data-t-aria="login.nick" autocomplete="nickname">
+  <select id="who" disabled data-t-aria="login.user"></select>
+  <input id="pass" type="password" data-t-ph="login.password" data-t-aria="login.password" autocomplete="current-password">
+  <button class="btn primary" data-t="login.submit"></button>
   <p id="error" role="alert"></p>
 </form>
 
 <div id="app" hidden>
-  <section id="stage">
-    <div id="player"></div>
-    <button id="unmute" class="btn primary" hidden>Activar sonido</button>
-  </section>
+  <div id="main">
+    <section id="stage">
+      <div id="player"></div>
+      <button id="unmute" class="btn primary" hidden data-t="player.unmute"></button>
+    </section>
+    <div id="bar" class="tile">
+      <span></span>
+      <div id="nav">
+        <button id="prev" class="btn arrow" data-t-aria="nav.prev" data-t-title="nav.prev">‹</button>
+        <strong id="counter">–</strong>
+        <button id="next" class="btn arrow" data-t-aria="nav.next" data-t-title="nav.next">›</button>
+      </div>
+      <div class="adds">
+        <button id="add05" class="btn" data-t="laugh.small.button"></button>
+        <button id="add1" class="btn primary" data-t="laugh.big.button"></button>
+      </div>
+    </div>
+  </div>
 
   <aside>
-    <div id="nav" class="tile">
-      <button id="prev" class="btn arrow" aria-label="Anterior">‹</button>
-      <div id="count"><strong id="counter">–</strong><small>actual / desde checkpoint / total</small></div>
-      <button id="next" class="btn arrow" aria-label="Siguiente">›</button>
+    <div id="drawer" class="tile">
+      <div class="tools">
+        <input id="date" type="date" data-t-aria="queue.dateLabel" data-t-title="queue.dateLabel">
+        <button id="back" class="btn small" hidden data-t="queue.back"></button>
+      </div>
+      <p id="loading" class="meta" hidden data-t="queue.loading"></p>
+      <ol id="queue"></ol>
     </div>
 
-    <details id="drawer" class="tile" open>
-      <summary>Cola</summary>
-      <label class="date">Ir a una fecha <input id="date" type="date"></label>
-      <button id="back" class="btn" hidden>Volver al checkpoint</button>
-      <p id="loading" class="meta" hidden>Cargando historial…</p>
-      <ol id="queue"></ol>
-    </details>
-
     <div id="people" class="tile">
-      <h2>Conectados</h2>
+      <h2 data-t="people.title"></h2>
       <ul id="users"></ul>
-      <button id="adduser" class="btn small" hidden>+ Añadir usuario</button>
-      <button id="claim" class="btn" hidden>Tomar el control</button>
-      <div class="adds"><button id="add05" class="btn">xd</button><button id="add1" class="btn primary">XDDDD</button></div>
+      <div class="row">
+        <button id="adduser" class="btn small" hidden data-t="people.addUser"></button>
+        <button id="claim" class="btn small" hidden data-t="people.claim"></button>
+      </div>
       <div class="self">
         <span id="status" class="meta" aria-live="polite"></span>
-        <button id="rename" class="btn small">Cambiar mote</button>
+        <button id="rename" class="btn small" data-t="people.rename"></button>
       </div>
     </div>
   </aside>
@@ -54,6 +66,7 @@
 <div id="laugh" role="status" hidden></div>
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="app.js?v=5"></script>
+<script src="locale.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
