@@ -161,8 +161,9 @@ function enter() {
     if (lastState !== undefined) lastState ? applyState(lastState) : startDefault();
     else if (offline) startOffline();
   });
-  // En modo local la cola casi no cambia: se consulta con menos frecuencia para no gastar peticiones
-  timer ||= setInterval(() => { if (!offline || ++slow % 10 === 0) loadItems(); }, 30_000);
+  // Con la sala conectada no se sondea: el servidor avisa ('refresh') cuando hay enlaces nuevos.
+  // Solo en modo local (sin avisos) se consulta, cada 5 minutos, para no gastar peticiones.
+  timer ||= setInterval(() => { if (offline && ++slow % 10 === 0) loadItems(); }, 30_000);
   beat ||= setInterval(() => {
     if (!current || !isAdmin() || !playing || isQuiet()) return;
     const t = player?.now?.();
@@ -269,6 +270,7 @@ function goOffline() {
 function goOnline() {
   offline = false;
   $('offline').hidden = true;
+  loadItems(); // la cola pudo cambiar mientras estábamos en modo local
 }
 // Sin sala no hay estado compartido: se empieza por lo último que viste aquí, o por el checkpoint
 function startOffline() {
