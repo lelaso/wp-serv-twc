@@ -479,7 +479,7 @@ function drawQueue() {
   const n = items.findIndex(i => i.id === current?.id);
   const start = startIndex();
   $('counter').textContent = items.length
-    ? T.nav.counter(n >= start ? n - start + 1 : '–', items.length - start, items.length) : T.nav.empty;
+    ? T.nav.counter(n >= start ? n - start + 1 : '–', items.length - start) : T.nav.empty;
   const admin = isAdmin();
   $('prev').disabled = !admin || n <= 0 || n === start;
   $('next').disabled = !admin || n < 0 || n >= items.length - 1;
@@ -506,7 +506,7 @@ function drawQueue() {
     const content = [
       cardLine(platforms, first.sender, first.sentAt),
       group.length > 1 && el('small', { className: 'sub', textContent: T.queue.links(group.length) }),
-      !active && marked && checkpointBadge(),
+      marked && checkpointBadge(),
       !active && first.message && el('span', { className: 'snippet', textContent: first.message.slice(0, 60) }),
     ];
     // La tarjeta del enlace actual no es seleccionable: se elige entre los enlaces que contiene
@@ -527,25 +527,24 @@ function details(group, meta, admin) {
     caption && el('div', { className: 'about' },
       el('small', { textContent: meta.creator || T.queue.description }),
       el('p', { className: 'caption', textContent: caption, onclick: e => e.currentTarget.classList.toggle('open') })),
-    el('ul', { className: 'links' }, ...group.map(i => linkBox(i, admin))));
+    el('ul', { className: 'links' }, ...group.map(i => linkRow(i, group.length > 1, admin))));
 }
 
-// Cada enlace del mensaje tiene el mismo formato que una tarjeta, con sus botones debajo.
-// Marcar checkpoint y marcar como roto dependen de la sala y son solo del admin.
-function linkBox(item, admin) {
+// Una fila por enlace, sin repetir la información de la tarjeta: Checkpoint, Ver original y Enlace roto
+// en el mismo nivel y en ese orden. Marcar checkpoint y roto son solo del admin.
+function linkRow(item, several, admin) {
   const isCurrent = item.id === current.id;
   const isCheckpoint = room.checkpoint?.itemId === item.id;
   const canEdit = admin && !offline;
-  const content = [cardLine(T.platforms[item.platform], item.sender, item.sentAt), isCheckpoint && checkpointBadge()];
-  const head = isCurrent || !admin
-    ? el('div', { className: 'head' }, ...content)
-    : el('button', { className: 'head', onclick: () => choose(item.id) }, ...content);
-  return el('li', { className: `link ${isCurrent ? 'cur' : ''}` }, head,
+  const label = several && (isCurrent || !admin
+    ? el('span', { className: `pick ${isCurrent ? 'cur' : ''}`, textContent: T.platforms[item.platform] })
+    : el('button', { className: 'pick', textContent: T.platforms[item.platform], onclick: () => choose(item.id) }));
+  return el('li', { className: `link ${isCurrent ? 'cur' : ''}` }, label,
     el('div', { className: 'actions' },
-      el('button', { className: 'btn small', textContent: T.queue.original, onclick: () => openOriginal(item.url) }),
       canEdit && !isCheckpoint && el('button', {
         className: 'btn small', textContent: T.queue.setCheckpoint, title: T.queue.setCheckpointTitle, onclick: () => setCheckpoint(item),
       }),
+      el('button', { className: 'btn small', textContent: T.queue.original, onclick: () => openOriginal(item.url) }),
       canEdit && serverIds.has(item.id) && el('button', {
         className: 'btn small danger', textContent: T.queue.remove, title: T.queue.removeTitle, onclick: () => remove(item),
       })));
@@ -594,7 +593,8 @@ $('back').onclick = () => {
   browseFrom = null; older = []; items = serverItems; $('date').value = '';
   if (items.length) choose(items[startIndex()].id);
 };
-$('date').onchange = async () => {
+$('date').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); goToDate(); } };
+async function goToDate() {
   if (!$('date').value) return;
   const from = new Date($('date').value + 'T00:00');
   const firstStored = serverItems[0];
@@ -610,7 +610,7 @@ $('date').onchange = async () => {
   if (day(items[n].sentAt) !== day(from)) toast(T.queue.nextDay(day(items[n].sentAt)));
   browseFrom = n;
   choose(items[n].id);
-};
+}
 
 async function show(id) {
   const item = items.find(i => i.id === id);

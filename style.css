@@ -46,10 +46,12 @@ small,.meta{font-size:var(--fs-s);color:var(--muted)}
 .badge{margin-left:6px;color:var(--accent);font-weight:700}
 .card .body{padding:0 12px 12px;display:grid;gap:var(--gap)}
 .links{list-style:none;margin:0;padding:0;display:grid;gap:var(--gap)}
-.link{background:var(--surface);border:1px solid transparent;border-radius:var(--radius-s)}
-.link.cur{border-color:var(--accent)}
-.link .head{padding:8px 12px 4px}
-.actions{display:flex;flex-wrap:wrap;gap:var(--gap);padding:4px 12px 10px}
+.link{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gap);padding:4px 0}
+.pick{background:none;border:0;color:var(--soft,inherit);font:inherit;font-weight:600;padding:4px 8px;border-radius:var(--radius-s)}
+button.pick{cursor:pointer}
+.pick.cur{color:var(--accent)}
+.actions{display:flex;flex-wrap:wrap;gap:var(--gap)}
+.link .btn{background:var(--surface)}
 .body p{white-space:pre-wrap}
 .body .message{padding:4px 10px;border-left:3px solid var(--muted)}
 .body .caption{color:var(--muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}

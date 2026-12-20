@@ -32,7 +32,7 @@ window.T = {
     prev: 'Anterior',
     next: 'Siguiente',
     empty: 'Sin enlaces',
-    counter: (current, sinceCheckpoint, total) => `${current} / ${sinceCheckpoint} / ${total}`,
+    counter: (current, available) => `${current} / ${available}`,
   },
 
   laugh: {
