@@ -21,10 +21,13 @@ let token = store.get('token'), uid = store.get('uid'), nick = store.get('nick')
 const sid = (() => {
   try { return sessionStorage.sid ||= crypto.randomUUID(); } catch { return crypto.randomUUID(); }
 })();
-let items = [], current = null, ws = null, player = null, renderId = 0, timer = null;
+// `items` es lo que se ve (a veces con enlaces antiguos delante, solo para el admin); `serverItems` es lo que
+// guarda la sala y por tanto lo único que se puede sincronizar con los demás.
+let items = [], serverItems = [], older = [], serverIds = new Set();
+let current = null, ws = null, player = null, renderId = 0, timer = null;
 let room = { users: [], admin: null, checkpoint: null }, lastState;
 let playing = true, time = 0, pending = null;
-let syncAt = 0, teardown = null, beat = null;
+let syncAt = 0, teardown = null;
 const setTime = t => { time = t; syncAt = performance.now(); };
 const expected = () => time + (playing ? (performance.now() - syncAt) / 1000 : 0);
 let browseFrom = null;
@@ -164,12 +167,6 @@ function enter() {
   // Con la sala conectada no se sondea: el servidor avisa ('refresh') cuando hay enlaces nuevos.
   // Solo en modo local (sin avisos) se consulta, cada 5 minutos, para no gastar peticiones.
   timer ||= setInterval(() => { if (offline && ++slow % 10 === 0) loadItems(); }, 30_000);
-  beat ||= setInterval(() => {
-    if (!current || !isAdmin() || !playing || isQuiet()) return;
-    const t = player?.now?.();
-    if (t != null) setTime(t);
-    send({ type: 'state', itemId: current.id, playing, time, beat: true });
-  }, 3000);
 }
 function logout() {
   store.set('token', '');
@@ -196,12 +193,19 @@ async function loadItems() {
     if (!data) return void toast(err.message);
   }
   const from = browseFrom !== null ? items[browseFrom]?.id : null;
-  items = data.items;
+  serverItems = data.items;
+  serverIds = new Set(serverItems.map(i => i.id));
+  // Los enlaces antiguos que el admin cargó con la fecha se conservan delante mientras siga mirándolos
+  const keep = new Set(serverIds);
+  older = older.filter(i => !keep.has(i.id));
+  items = [...older, ...serverItems];
   if (from) browseFrom = Math.max(0, items.findIndex(i => i.id === from));
   $('loading').hidden = fallback ? true : data.complete;
   if (!fallback && !data.complete) setTimeout(loadItems, 2500);
   if (pending && items.some(i => i.id === pending.itemId)) applyState(pending);
   else if (pending && (data.complete || fallback)) { pending = null; startDefault(); }
+  else if (!current && lastState === null) startDefault(); // la sala no tenía estado y la lista acaba de llegar
+  if (resync && current && serverIds.has(current.id)) { resync = false; sendState(); }
   drawQueue();
 }
 
@@ -215,7 +219,8 @@ function connect() {
     if (e.data === 'pong') return;
     const m = JSON.parse(e.data);
     // La sala no puede leer/guardar datos ahora mismo: se cierra y el cierre gestiona el reintento
-    if (m.type === 'error') { alive = false; return sock.close(); }
+    if (m.type === 'error' && m.code === 'storage') { alive = false; return sock.close(); }
+    if (m.type === 'error') return toast(T.queue.updateFailed); // p. ej. Discord no responde al actualizar
     if (m.type === 'room') {
       alive = true; wsFails = 0;
       if (offline) goOnline();
@@ -232,6 +237,8 @@ function connect() {
     }
     if (m.type === 'laugh') laugh(m);
     if (m.type === 'refresh') loadItems();
+    if (m.type === 'need-state') sendState(); // alguien acaba de entrar: se le manda dónde va el vídeo
+    if (m.type === 'updated') toast(m.skipped ? T.queue.updateWait : T.queue.updated);
     if (m.type === 'removed') toast(m.deleted ? T.queue.removedFromDiscord : T.queue.removedFromQueue);
   };
   sock.onclose = async e => {
@@ -281,7 +288,13 @@ function startOffline() {
 function startDefault() {
   if (!current && items.length && isAdmin()) choose(items[startIndex()].id);
 }
-const sendState = () => { if (current && isAdmin()) send({ type: 'state', itemId: current.id, playing, time }); };
+// Solo se envía lo que la sala conoce: un enlace antiguo que el admin mira por su cuenta no se sincroniza
+const sendState = () => {
+  if (!current || !isAdmin() || offline || !serverIds.has(current.id)) return;
+  const t = player?.now?.();
+  if (t != null) setTime(t);
+  send({ type: 'state', itemId: current.id, playing, time });
+};
 
 function nickInput(u) {
   const input = el('input', {
@@ -307,8 +320,12 @@ function drawUsers() {
   if (document.activeElement?.matches('.score, .nick')) return;
   $('users').replaceChildren(...room.users.map(u => {
     const mine = u.id === uid;
-    const score = el('input', { className: 'score', type: 'number', step: '0.5', value: u.score, readOnly: !mine || offline, ariaLabel: T.people.score(u.name) });
-    if (mine && !offline) score.onchange = () => { send({ type: 'score', value: Number(score.value) }); score.blur(); };
+    // Solo el admin puede cambiar su contador. Para el resto (y para los contadores ajenos) no hay casilla
+    // editable: se muestra como texto, así que tampoco pueden aparecer las flechas de subir/bajar.
+    const score = mine && isAdmin() && !offline
+      ? el('input', { className: 'score', type: 'number', step: '0.5', value: u.score, ariaLabel: T.people.score(u.name) })
+      : el('span', { className: 'score', textContent: String(u.score), ariaLabel: T.people.score(u.name) });
+    if (score.tagName === 'INPUT') score.onchange = () => { send({ type: 'score', value: Number(score.value) }); score.blur(); };
     return el('li', { className: `${mine ? 'me' : ''} ${u.online ? '' : 'off'}` },
       mine ? nickInput(u) : el('span', { className: 'name', textContent: u.name }),
       u.id === room.admin && el('span', { className: 'role', textContent: T.people.admin }),
@@ -441,7 +458,7 @@ function tick(t) {
 }
 function restarted() { quiet(); setTime(0); playing = true; }
 
-const metas = new Map(), comments = new Map();
+const metas = new Map();
 let drawn = '';
 
 function startIndex() {
@@ -452,6 +469,12 @@ function startIndex() {
   return n < 0 ? Math.max(0, items.length - 1) : n;
 }
 
+// Plataforma y remitente a la izquierda, fecha a la derecha, todo en la misma línea
+const cardLine = (title, sender, sentAt) => el('span', { className: 'line' },
+  el('strong', {}, title, el('span', { className: 'soft', textContent: ` · ${sender}` })),
+  el('small', { className: 'date', textContent: day(sentAt) }));
+const checkpointBadge = () => el('small', { className: 'sub' }, el('span', { className: 'badge', textContent: T.queue.checkpointBadge }));
+
 function drawQueue() {
   const n = items.findIndex(i => i.id === current?.id);
   const start = startIndex();
@@ -460,13 +483,15 @@ function drawQueue() {
   const admin = isAdmin();
   $('prev').disabled = !admin || n <= 0 || n === start;
   $('next').disabled = !admin || n < 0 || n >= items.length - 1;
-  $('date').disabled = !admin;
+  // Fecha y Actualizar son solo del admin; los demás ni los ven
+  $('date').hidden = !admin;
+  $('refresh').hidden = !admin || offline;
 
   const from = Math.min(start, browseFrom ?? start, n < 0 ? start : n);
   $('back').hidden = !admin || from >= start;
   const shown = items.slice(from);
   const meta = metas.get(current?.id) || {};
-  const signature = JSON.stringify([current?.id, meta, admin, offline, room.checkpoint?.itemId, comments.get(current?.id), shown.map(i => [i.id, i.message])]);
+  const signature = JSON.stringify([current?.id, meta, admin, offline, room.checkpoint?.itemId, older.length, shown.map(i => [i.id, i.message])]);
   if (signature === drawn) return;
   drawn = signature;
 
@@ -478,59 +503,64 @@ function drawQueue() {
     const active = group.some(i => i.id === current?.id);
     const marked = group.some(i => i.id === room.checkpoint?.itemId);
     const platforms = [...new Set(group.map(i => T.platforms[i.platform]))].join(' + ');
-    const head = el('button', { className: 'head', disabled: !admin, onclick: () => choose(first.id) },
-      el('strong', {}, platforms, el('span', { className: 'soft', textContent: ` · ${first.sender}` })),
-      el('small', { textContent: day(first.sentAt) + (group.length > 1 ? ` · ${T.queue.links(group.length)}` : '') },
-        marked && el('span', { className: 'badge', textContent: T.queue.checkpointBadge })),
-      !active && first.message && el('span', { className: 'snippet', textContent: first.message.slice(0, 60) }));
+    const content = [
+      cardLine(platforms, first.sender, first.sentAt),
+      group.length > 1 && el('small', { className: 'sub', textContent: T.queue.links(group.length) }),
+      !active && marked && checkpointBadge(),
+      !active && first.message && el('span', { className: 'snippet', textContent: first.message.slice(0, 60) }),
+    ];
+    // La tarjeta del enlace actual no es seleccionable: se elige entre los enlaces que contiene
+    const head = active
+      ? el('div', { className: 'head' }, ...content)
+      : el('button', { className: 'head', disabled: !admin, onclick: () => choose(first.id) }, ...content);
     const li = el('li', { className: `card ${active ? 'on' : ''} ${marked ? 'cp' : ''}` }, head);
-    // Marcar checkpoint y eliminar enlaces dependen de la sala: no se ofrecen en modo local
-    if (active) li.append(...(admin && !offline ? [sideActions()] : []), details(group, meta, admin));
+    if (active) li.append(details(group, meta, admin));
     return li;
   }));
   $('queue').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 
-function sideActions() {
-  const here = room.checkpoint?.itemId === current.id;
-  return el('div', { className: 'side' },
-    !here && el('button', {
-      className: 'btn small', textContent: T.queue.setCheckpoint, title: T.queue.setCheckpointTitle,
-      onclick: () => { browseFrom = null; send({ type: 'checkpoint', itemId: current.id, sentAt: current.sentAt, playing, time }); },
-    }),
-    el('button', { className: 'btn small danger', textContent: T.queue.remove, title: T.queue.removeTitle, onclick: () => remove(current) }));
-}
-
 function details(group, meta, admin) {
   const caption = meta.caption || current.caption;
-  const c = comments.get(current.id);
-  const youtube = current.platform === 'youtube';
   return el('div', { className: 'body' },
     current.message && el('p', { className: 'message', textContent: current.message }),
-    group.length > 1 && el('div', { className: 'tabs' }, ...group.map((i, k) => el('button', {
-      className: `btn small ${i.id === current.id ? 'sel' : ''}`, disabled: !admin,
-      textContent: `${k + 1}. ${T.platforms[i.platform]}`, onclick: () => choose(i.id),
-    }))),
     caption && el('div', { className: 'about' },
       el('small', { textContent: meta.creator || T.queue.description }),
       el('p', { className: 'caption', textContent: caption, onclick: e => e.currentTarget.classList.toggle('open') })),
-    el('button', {
-      className: 'btn primary', textContent: youtube ? T.queue.comments : T.queue.original,
-      onclick: () => loadComments(current),
-    }),
-    c && el('div', { className: 'comments' },
-      ...c.list.map(x => el('div', {}, el('small', { textContent: T.queue.commentMeta(x) }), el('p', { textContent: x.text }))),
-      c.next && el('button', { className: 'btn small', textContent: T.queue.moreComments, onclick: () => loadComments(current) })));
+    el('ul', { className: 'links' }, ...group.map(i => linkBox(i, admin))));
 }
 
-async function loadComments(item) {
-  const prev = comments.get(item.id);
-  if (item.platform !== 'youtube') return openOriginal(item.url);
-  const r = await api(`/comments?id=${encodeURIComponent(item.id)}&page=${prev?.next || ''}`).catch(() => null);
-  const d = r?.ok ? await r.json() : { unavailable: true };
-  if (d.unavailable) return openOriginal(item.url);
-  comments.set(item.id, { list: [...(prev?.list || []), ...d.list], next: d.next });
-  drawn = ''; drawQueue();
+// Cada enlace del mensaje tiene el mismo formato que una tarjeta, con sus botones debajo.
+// Marcar checkpoint y marcar como roto dependen de la sala y son solo del admin.
+function linkBox(item, admin) {
+  const isCurrent = item.id === current.id;
+  const isCheckpoint = room.checkpoint?.itemId === item.id;
+  const canEdit = admin && !offline;
+  const content = [cardLine(T.platforms[item.platform], item.sender, item.sentAt), isCheckpoint && checkpointBadge()];
+  const head = isCurrent || !admin
+    ? el('div', { className: 'head' }, ...content)
+    : el('button', { className: 'head', onclick: () => choose(item.id) }, ...content);
+  return el('li', { className: `link ${isCurrent ? 'cur' : ''}` }, head,
+    el('div', { className: 'actions' },
+      el('button', { className: 'btn small', textContent: T.queue.original, onclick: () => openOriginal(item.url) }),
+      canEdit && !isCheckpoint && el('button', {
+        className: 'btn small', textContent: T.queue.setCheckpoint, title: T.queue.setCheckpointTitle, onclick: () => setCheckpoint(item),
+      }),
+      canEdit && serverIds.has(item.id) && el('button', {
+        className: 'btn small danger', textContent: T.queue.remove, title: T.queue.removeTitle, onclick: () => remove(item),
+      })));
+}
+
+let resync = false;
+function setCheckpoint(item) {
+  const isCurrent = item.id === current?.id;
+  // Si el enlace es anterior a lo que guarda la sala, ella lo carga para todos y la lista se recarga
+  resync = isCurrent && !serverIds.has(item.id);
+  browseFrom = null; older = [];
+  send({
+    type: 'checkpoint', itemId: item.id, sentAt: item.sentAt,
+    playing: isCurrent ? playing : true, time: isCurrent ? (player?.now?.() ?? time) : 0,
+  });
 }
 
 function remove(item) {
@@ -538,8 +568,13 @@ function remove(item) {
   const n = items.indexOf(item);
   send({ type: 'remove', itemId: item.id });
   items = items.filter(i => i.id !== item.id);
-  const next = items[n] || items.at(-1);
-  if (next) choose(next.id);
+  serverItems = serverItems.filter(i => i.id !== item.id);
+  serverIds.delete(item.id);
+  if (item.id === current?.id) {
+    const next = items[n] || items.at(-1);
+    if (next) return choose(next.id);
+  }
+  drawn = ''; drawQueue();
 }
 
 function choose(id) {
@@ -554,10 +589,22 @@ const move = d => {
 };
 $('prev').onclick = () => move(-1);
 $('next').onclick = () => move(1);
-$('back').onclick = () => { browseFrom = null; $('date').value = ''; choose(items[startIndex()].id); };
-$('date').onchange = () => {
+$('refresh').onclick = () => send({ type: 'update' });
+$('back').onclick = () => {
+  browseFrom = null; older = []; items = serverItems; $('date').value = '';
+  if (items.length) choose(items[startIndex()].id);
+};
+$('date').onchange = async () => {
   if (!$('date').value) return;
   const from = new Date($('date').value + 'T00:00');
+  const firstStored = serverItems[0];
+  // Antes de lo que guarda la sala: se carga desde Discord solo para el admin, sin guardarlo ni sincronizarlo
+  if (firstStored && from < new Date(firstStored.sentAt)) {
+    try {
+      const r = await api(`/history?from=${encodeURIComponent(from.toISOString())}&until=${firstStored.msgId}`);
+      if (r.ok) { older = (await r.json()).items; items = [...older, ...serverItems]; drawn = ''; }
+    } catch { return toast(T.login.errors.noServer); }
+  }
   const n = items.findIndex(i => new Date(i.sentAt) >= from);
   if (n < 0) return toast(T.queue.noDate);
   if (day(items[n].sentAt) !== day(from)) toast(T.queue.nextDay(day(items[n].sentAt)));

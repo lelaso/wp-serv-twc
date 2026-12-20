@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Watchparty</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <form id="login" class="tile">
@@ -38,6 +38,7 @@
       <div class="tools">
         <input id="date" type="date" data-t-aria="queue.dateLabel" data-t-title="queue.dateLabel">
         <button id="back" class="btn small" hidden data-t="queue.back"></button>
+        <button id="refresh" class="btn small" hidden data-t="queue.update" data-t-title="queue.updateTitle"></button>
       </div>
       <p id="loading" class="meta" hidden data-t="queue.loading"></p>
       <ol id="queue"></ol>
@@ -61,7 +62,7 @@
 
 <div id="toast" role="status" hidden></div>
 <script src="config.js"></script>
-<script src="locale.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="locale.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
